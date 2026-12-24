@@ -90,12 +90,14 @@ namespace
         void on (int note, int channel = 1) { midi.addEvent (juce::MidiMessage::noteOn (channel, note, (juce::uint8) 127), 0); }
         void off (int note, int channel = 1) { midi.addEvent (juce::MidiMessage::noteOff (channel, note), 0); }
 
-        // `pace` > 0 keeps the disk thread honest: no faster than that many times real time
+        // Waits for the disk like a DAW's export does. `pace` > 0 plays live instead, no faster than that
+        // many times real time, so that a page which comes too late is noticed
         const juce::AudioBuffer<float>& run (double seconds, double pace = 0)
         {
             const int total = (int) (seconds * hostRate) / blockSize * blockSize;
             out.setSize (2, total);
             out.clear();
+            engine->setOffline (pace <= 0);
             const auto begin = juce::Time::getMillisecondCounterHiRes();
             for (int pos = 0; pos < total; pos += blockSize)
             {
@@ -230,7 +232,6 @@ namespace
                 r->set (mode, modeValue);
                 if (extra != nullptr) r->set (extra, extraValue);
             }
-            disk.engine->setOffline (true);
             const auto layers = list ({ layer (file, {}, points) });
             disk.load (layers);
             SampleCache cache;
@@ -576,7 +577,7 @@ namespace
         check (std::abs (rig.hz (0.2, 0.45) - 392.0) < 1, "MPE: a note bends by its own channel (" + juce::String (rig.hz (0.2, 0.45), 1) + " Hz)");
         bend (3, -5, 48);
         rig.run (0.5);
-        check (std::abs (rig.hz (0.1, 0.45) - 392.0) < 1, "and not by another note's");
+        check (std::abs (rig.hz (0.1, 0.45) - 392.0) < 1, "and not by another note's (" + juce::String (rig.hz (0.1, 0.45), 1) + " Hz)");
         rig.silence();
         bend (2, 0, 48);
         rig.load (list ({ layer (a) }), {}, juce::JSON::parse (R"([{"source":"notepressure","target":"volume","amount":-100},{"source":"noteslide","target":"pitch","amount":50}])"));
