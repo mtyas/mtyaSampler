@@ -53,11 +53,12 @@ MtyaSamplerEditor::MtyaSamplerEditor (MtyaSamplerProcessor& p)
    #endif
 
     // The UI is drawn at 1280×920 and scales itself to the window; keep the aspect ratio.
+    const int lastWidth = proc.editorWidth, lastHeight = proc.editorHeight; // setResizeLimits calls resized(), which stores the smallest size
     setResizable (true, true);
     getConstrainer()->setFixedAspectRatio ((double) designWidth / designHeight);
     setResizeLimits (designWidth / 2, designHeight / 2, designWidth * 3 / 2, designHeight * 3 / 2);
-    if (proc.editorWidth > 0 && proc.editorHeight > 0)
-        setSize (proc.editorWidth, proc.editorHeight);   // the size it had last time
+    if (lastWidth > 0 && lastHeight > 0)
+        setSize (lastWidth, lastHeight);   // the size it had last time
     else
         setSize (designWidth * 7 / 8, designHeight * 7 / 8);
 
