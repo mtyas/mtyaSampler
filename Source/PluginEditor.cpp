@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "UiResources.h"
 #include "SampleTools.h"
+#include "InstrumentImport.h"
 
 namespace
 {
@@ -253,6 +254,71 @@ bool MtyaSamplerEditor::handleAsyncCommand (const juce::String& name, const juce
         return true;
     }
 
+    // ---- instruments of other samplers, and kits ----
+    if (name == "importInstrument")
+    {
+        importChooser = std::make_unique<juce::FileChooser> ("Import an instrument (SFZ, DecentSampler, SoundFont 2 or mtyaSampler kit)",
+                                                             juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), InstrumentImport::wildcard);
+        importChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                    [this, done] (const juce::FileChooser& fc)
+                                    {
+                                        if (fc.getResult() == juce::File())
+                                            return done (result (false, "Import cancelled"));
+                                        importInstrument (fc.getResult(), -1, done);
+                                    });
+        return true;
+    }
+    if (name == "importChoice")
+    {
+        importInstrument (juce::File (args[0].toString()), (int) args[1], done);
+        return true;
+    }
+    if (name == "exportKit")
+    {
+        const auto title = proc.presets.name.isNotEmpty() && proc.presets.name != "Init" ? proc.presets.name : juce::String ("My Kit");
+        importChooser = std::make_unique<juce::FileChooser> ("Save the sound and all its samples in one file",
+                                                             juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                                                                 .getChildFile (juce::File::createLegalFileName (title) + ".mtyakit"), "*.mtyakit");
+        importChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                                    [this, done, title] (const juce::FileChooser& fc)
+                                    {
+                                        if (fc.getResult() == juce::File())
+                                            return done (result (false, "Not saved"));
+                                        const auto file = fc.getResult().withFileExtension ("mtyakit");
+                                        const auto preset = proc.presets.toJson (title, proc.presets.category);
+                                        juce::Component::SafePointer<MtyaSamplerEditor> self (this);
+                                        juce::Thread::launch ([self, done, file, preset]
+                                        {
+                                            int num = 0;
+                                            const auto error = InstrumentImport::saveKit (file, preset, num);
+                                            juce::MessageManager::callAsync ([self, done, error, num, file]
+                                            {
+                                                if (self != nullptr)
+                                                    done (result (error.isEmpty(), error.isNotEmpty() ? error : "Saved " + file.getFileName() + " with "
+                                                                                       + juce::String (num) + " sample" + (num == 1 ? "" : "s")));
+                                            });
+                                        });
+                                    });
+        return true;
+    }
+    if (name == "loadTuning")
+    {
+        importChooser = std::make_unique<juce::FileChooser> ("Load a Scala scale or keyboard map",
+                                                             juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.scl;*.kbm");
+        importChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                    [this, done] (const juce::FileChooser& fc)
+                                    {
+                                        const auto f = fc.getResult();
+                                        if (f == juce::File())
+                                            return done (result (false, "Tuning unchanged"));
+                                        auto& tuning = proc.engine.tuning;
+                                        const auto error = f.hasFileExtension ("kbm") ? tuning.setKeyboardMap (f.loadFileAsString())
+                                                                                       : tuning.setScale (f.loadFileAsString(), f.getFileNameWithoutExtension());
+                                        done (result (error.isEmpty(), error.isEmpty() ? "Tuning: " + tuning.getName() : error));
+                                    });
+        return true;
+    }
+
     if (name == "learnRange")
     {
         if (learn.active && learn.done)
@@ -264,6 +330,61 @@ bool MtyaSamplerEditor::handleAsyncCommand (const juce::String& name, const juce
     }
 
     return false;
+}
+
+void MtyaSamplerEditor::importInstrument (const juce::File& file, int choice, juce::WebBrowserComponent::NativeFunctionCompletion done)
+{
+    // Unpacking a library can take a while, so it happens on a thread of its own
+    juce::Component::SafePointer<MtyaSamplerEditor> self (this);
+    const auto folder = SampleCache::defaultSearchFolders()[1].getChildFile ("Imported");
+    juce::Thread::launch ([self, file, folder, choice, done]
+    {
+        const auto r = InstrumentImport::load (file, folder, choice);
+        juce::MessageManager::callAsync ([self, file, r, done]
+        {
+            if (self == nullptr)
+                return;
+            auto answer = result (r.ok, r.message);
+            auto* o = answer.getDynamicObject();
+            if (! r.choices.isEmpty())
+            {
+                juce::Array<juce::var> list;
+                for (const auto& c : r.choices)
+                    list.add (c);
+                o->setProperty ("choices", list);
+                o->setProperty ("path", file.getFullPathName());
+            }
+            else if (r.ok && r.preset.isObject())
+                self->proc.presets.apply (r.preset, r.preset["name"].toString().isNotEmpty() ? r.preset["name"].toString() : r.name, r.preset["category"].toString(), {});
+            else if (r.ok)
+            {
+                // A clean start (no effects, open filter), as the instrument was made for
+                auto* inst = new juce::DynamicObject();
+                inst->setProperty ("version", 1);
+                inst->setProperty ("velocityCurve", "linear");
+                inst->setProperty ("modRoutes", juce::Array<juce::var>());
+                inst->setProperty ("layers", r.layers);
+                self->proc.presets.init (r.name, juce::JSON::toString (juce::var (inst)));
+            }
+            done (answer);
+        });
+    });
+}
+
+juce::var MtyaSamplerEditor::tuningCommand (const juce::Array<juce::var>& args)
+{
+    // "standard", "mts" with on/off, or the name of a built-in scale
+    auto& tuning = proc.engine.tuning;
+    const auto what = args[0].toString();
+    if (what == "mts")
+        tuning.setFollowsMts ((bool) args[1]);
+    else if (what == "standard")
+        tuning.setStandard();
+    else
+        for (const auto& scale : NoteTuning::getBuiltIns())
+            if (what == scale.name)
+                tuning.setScale (NoteTuning::toScale (scale), scale.name);
+    return result (true, "Tuning: " + tuning.getName());
 }
 
 void MtyaSamplerEditor::pollLearn()
@@ -319,6 +440,29 @@ juce::var MtyaSamplerEditor::handleCommand (const juce::String& name, const juce
         o->setProperty ("path", presets.path);
         return juce::var (o);
     }
+    if (name == "presetShow")   // undo brought back another preset's sound
+    {
+        presets.name = args[0].toString();
+        presets.category = args[1].toString();
+        presets.path = args[2].toString();
+        if (presets.onChange)
+            presets.onChange();
+        return true;
+    }
+    if (name == "compare")
+    {
+        auto& ab = proc.abCompare;
+        auto* o = new juce::DynamicObject();
+        if (args[0].toString() == "toggle")
+            proc.toggleCompare();
+        else if (args[0].toString() == "copy")
+        {
+            ab.copyToOther();
+            o->setProperty ("message", ab.isB() ? "Copied B to A" : "Copied A to B");
+        }
+        o->setProperty ("b", ab.isB());
+        return juce::var (o);
+    }
     if (name == "about")
     {
         auto* o = new juce::DynamicObject();
@@ -342,6 +486,53 @@ juce::var MtyaSamplerEditor::handleCommand (const juce::String& name, const juce
         PresetManager::folder().createDirectory();
         PresetManager::folder().revealToUser();
         return result (true);
+    }
+
+    // ---- settings, tuning ----
+    if (name == "getSettings")
+    {
+        auto s = proc.getSettings();
+        juce::Array<juce::var> scales;
+        for (const auto& b : NoteTuning::getBuiltIns())
+            scales.add (b.name);
+        s.getDynamicObject()->setProperty ("scales", scales);
+        s.getDynamicObject()->setProperty ("mtsConnected", proc.engine.tuning.isMtsConnected());
+        s.getDynamicObject()->setProperty ("tuningName", proc.engine.tuning.isStandardTuning() ? juce::String ("Standard") : proc.engine.tuning.getName());
+        s.getDynamicObject()->setProperty ("followsMts", proc.engine.tuning.followsMts());
+        return s;
+    }
+    if (name == "setSettings")
+    {
+        proc.setSettings (juce::JSON::parse (args[0].toString()));
+        return result (true);
+    }
+    if (name == "tuning")
+        return tuningCommand (args);
+
+    // ---- resampling: the plugin's own output becomes a new layer ----
+    if (name == "resample")
+    {
+        if (! proc.outputRecorder.isActive())
+        {
+            const auto file = SampleCache::defaultSearchFolders()[1].getChildFile ("Resampled")
+                                  .getChildFile ("Resampled " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H.%M.%S") + ".wav");
+            return proc.outputRecorder.start (file, proc.getSampleRate()) ? result (true, "Recording what you play. Press again to stop.")
+                                                                           : result (false, "Couldn't write to " + file.getParentDirectory().getFullPathName());
+        }
+        const auto file = proc.outputRecorder.stop();
+        if (file == juce::File())
+            return result (false, "Nothing was played, so nothing was recorded");
+        auto inst = juce::JSON::parse (proc.getInstrumentJson());
+        SampleTools::importFiles (inst, { file }, "Resampled");
+        if (auto* layers = inst["layers"].getArray())
+        {
+            // Plays at its own pitch on C3 and follows the keys; heard alone until the other layers are switched on again
+            auto& l = layers->getReference (layers->size() - 1);
+            for (const auto& [key, value] : std::initializer_list<std::pair<const char*, juce::var>> { { "root", 60 }, { "lo", 0 }, { "hi", 127 }, { "keyTrack", 100 }, { "solo", true } })
+                l.getDynamicObject()->setProperty (key, value);
+        }
+        proc.setInstrumentJson (juce::JSON::toString (inst), true);
+        return result (true, "Added “" + file.getFileNameWithoutExtension() + "” as a new layer, playing solo");
     }
 
     // ---- listen back (Create page) ----
@@ -491,6 +682,100 @@ juce::var MtyaSamplerEditor::handleCommand (const juce::String& name, const juce
                                 : juce::String ("Normalize off"));
     }
 
+    const auto seconds = audio.buffer.getNumSamples() / audio.sampleRate;
+    auto entryRef = [&]() -> juce::var& { return samples->getReference (variation); };
+    auto change = [&] (const char* key, const juce::var& value)
+    {
+        auto entry = SampleTools::withRegion (entryRef(), SampleTools::regionOf (entryRef()));
+        entry.getDynamicObject()->setProperty (key, value);
+        entryRef() = entry;
+    };
+
+    if (name == "slice")
+    {
+        // args[2]: "transients" with a sensitivity (0-100), "equal" with a number, or "clear"
+        const auto how = args[2].toString();
+        const auto region = SampleTools::regionOf (entryRef());
+        juce::Array<juce::var> list;
+        auto add = [&list] (double place) { list.add (std::round (place * 1.0e6) / 1.0e6); };
+        if (how == "transients")
+            for (const int at : SampleTools::findTransients (audio.buffer, audio.sampleRate, region, (float) (double) args[3] * 0.01f))
+                add ((double) at / audio.buffer.getNumSamples());
+        else if (how == "equal")
+            for (int i = 0, n = juce::jlimit (2, 128, (int) args[3]); i < n; ++i)
+                add (region.start + (region.end - region.start) * (double) i / n);
+        change ("slices", list);
+        change ("warp", juce::Array<juce::var>());   // it was made from the old slices
+        proc.setInstrumentJson (juce::JSON::toString (inst), true);
+        return result (true, how == "clear" ? juce::String ("16 equal slices") : juce::String (list.size()) + " slice" + (list.size() == 1 ? "" : "s"));
+    }
+
+    if (name == "findLoop")
+    {
+        const auto region = SampleTools::regionOf (entryRef());
+        const auto loop = SampleTools::findLoop (audio.buffer, audio.sampleRate, region);
+        if (loop.end <= loop.start)
+            return result (false, "Too short for a loop");
+        auto next = region;
+        next.loopStart = (float) loop.start / (float) audio.buffer.getNumSamples();
+        next.loopEnd = (float) loop.end / (float) audio.buffer.getNumSamples();
+        entryRef() = SampleTools::withRegion (entryRef(), next);
+        proc.setInstrumentJson (juce::JSON::toString (inst), true);
+        return result (true, "Loop of " + juce::String ((loop.end - loop.start) / audio.sampleRate, 2) + " s, " + juce::String (juce::roundToInt (loop.match * 100.0f)) + " % match");
+    }
+
+    if (name == "tempo")
+    {
+        // args[2]: "guess", "set" with a BPM, "warp" with a strength (0-100), or "straight" (no warping)
+        const auto how = args[2].toString();
+        auto region = SampleTools::regionOf (entryRef());
+        const auto regionSeconds = (region.end - region.start) * seconds;
+        if (how == "guess" || how == "set")
+        {
+            region.bpm = (float) (how == "set" ? juce::jlimit (0.0, 999.0, (double) args[3]) : SampleTools::guessTempo (regionSeconds));
+            change ("bpm", region.bpm);
+        }
+        juce::String message = region.bpm > 0 ? juce::String (region.bpm, 2) + " BPM, " + juce::String (regionSeconds * region.bpm / 60.0, 1) + " beats" : juce::String ("No tempo");
+        if (how == "warp")
+        {
+            if (region.slices.size() < 2)
+                return result (false, "Slice the sample first: warping moves the slices");
+            if (region.bpm <= 0)
+            {
+                region.bpm = (float) SampleTools::guessTempo (regionSeconds);
+                change ("bpm", region.bpm);
+            }
+            change ("warp", SampleTools::warpToGrid (region, seconds, region.bpm, (float) (double) args[3] * 0.01f));
+            message = "Slices moved to 16th notes at " + juce::String (region.bpm, 2) + " BPM";
+        }
+        else if (! region.warp.empty())
+            change ("warp", juce::Array<juce::var>());
+        proc.setInstrumentJson (juce::JSON::toString (inst), true);
+        return result (true, message);
+    }
+
+    if (name == "sliceMidi")
+    {
+        // args[2]: "drag" (while the mouse is down) or "save"
+        const auto region = SampleTools::regionOf (entryRef());
+        const auto bpm = region.bpm > 0 ? (double) region.bpm : SampleTools::guessTempo ((region.end - region.start) * seconds);
+        const bool drag = args[2].toString() == "drag";
+        const auto folder = drag ? juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("mtyaSampler")
+                                 : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("mtyaSampler").getChildFile ("MIDI");
+        folder.createDirectory();
+        const auto base = file.getFileNameWithoutExtension() + " slices";
+        const auto midi = drag ? folder.getChildFile (base + ".mid") : folder.getNonexistentChildFile (base, ".mid");
+        if (! SampleTools::writeSliceMidi (midi, region, seconds, bpm, layer["root"]))
+            return result (false, "Couldn't write " + midi.getFullPathName());
+        if (drag)
+        {
+            juce::DragAndDropContainer::performExternalDragDropOfFiles ({ midi.getFullPathName() }, false, this);
+            return result (true);
+        }
+        midi.revealToUser();
+        return result (true, "Saved " + midi.getFileName());
+    }
+
     if (name == "snapZero")
     {
         // Move this sample's start, end and loop points to the nearest zero crossings
@@ -520,6 +805,9 @@ void MtyaSamplerEditor::timerCallback()
     m->setProperty ("missing", proc.loader.missingSamples.load());
     m->setProperty ("rr", proc.loader.rrPositions());
     m->setProperty ("previewing", proc.clipPlayer.isPlaying());
+    m->setProperty ("memory", (double) proc.loader.streamer.getBytesInUse() / (1024.0 * 1024.0));
+    m->setProperty ("gaps", proc.loader.streamer.underruns.load());
+    m->setProperty ("resampling", proc.outputRecorder.isActive() ? proc.outputRecorder.seconds() : -1.0);
     SamplerEngine::Playhead heads[SamplerEngine::maxPlayheads];
     juce::Array<juce::var> playheads;
     for (int k = 0, n = proc.engine.getPlayheads (heads, SamplerEngine::maxPlayheads); k < n; ++k)

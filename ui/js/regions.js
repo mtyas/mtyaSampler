@@ -1,6 +1,7 @@
 // Per-sample start/end/loop points (Main page sample editor).
 // Every sample of every layer, round-robin variations included, has its own points, stored in the
-// layer's "samples" entry as { file, start, end, loopStart, loopEnd } (fractions of the file).
+// layer's "samples" entry as { file, start, end, loopStart, loopEnd } (fractions of the file), with
+// optional "slices", "bpm" and "warp" (tools.js).
 // They're edited with the Start / End / Loop In / Loop Out knobs, by dragging the S, E and L markers
 // on the waveform, with Snap 0× and with Auto (found from the sound level by the plugin).
 
@@ -18,6 +19,7 @@ const KEYS = [
 export function regionOf(entry) {
   const r = { ...DEFAULT_REGION };
   if (entry && typeof entry === 'object') for (const k of Object.keys(DEFAULT_REGION)) if (typeof entry[k] === 'number') r[k] = entry[k];
+  r.slices = entry && Array.isArray(entry.slices) ? [...entry.slices] : [];
   return r;
 }
 
@@ -25,7 +27,6 @@ export function setupRegions(bridge, ui, displays) {
   const $ = (id) => document.getElementById(id);
   let layerId = null, variation = 0, region = { ...DEFAULT_REGION };
   let dragging = 0;            // > 0 while a knob or marker is being dragged
-  let commitTimer = 0;
   const listeners = new Set();
 
   const layer = () => (bridge.getInstrument().layers || []).find((l) => l.id === layerId);
@@ -45,16 +46,19 @@ export function setupRegions(bridge, ui, displays) {
     scheduleCommit();
   }
 
-  function scheduleCommit(now = false) {
-    clearTimeout(commitTimer);
-    commitTimer = setTimeout(commit, now ? 0 : 120);
-  }
+  const commitLater = bridge.delayed(commit, 120);
+  const scheduleCommit = (now = false) => { commitLater(); if (now) bridge.flushEdits(); };
   async function commit() {
     const inst = JSON.parse(JSON.stringify(bridge.getInstrument()));
     const l = (inst.layers || []).find((x) => x.id === layerId);
     if (!l || !l.samples || variation >= l.samples.length) return;
     const round = (x) => Math.round(x * 1e6) / 1e6;
+    const { slices: old, bpm, warp } = typeof l.samples[variation] === 'object' ? l.samples[variation] : {};
+    const same = JSON.stringify(old || []) === JSON.stringify(region.slices || []);
     l.samples[variation] = { file: fileOf(l.samples[variation]), start: round(region.start), end: round(region.end), loopStart: round(region.loopStart), loopEnd: round(region.loopEnd) };
+    if (region.slices && region.slices.length) l.samples[variation].slices = region.slices;
+    if (bpm) l.samples[variation].bpm = bpm;
+    if (warp && same) l.samples[variation].warp = warp;   // made from the slices: moving those ends it
     await bridge.setInstrument(inst);
   }
 
@@ -133,9 +137,28 @@ export function setupRegions(bridge, ui, displays) {
   // In Granular mode, dragging anywhere else inside start–end moves the grain position
   const granular = () => bridge.param('play_mode').getValue() === 4;
   const insideRegion = (clientX) => { const r = wave.getBoundingClientRect(), f = (clientX - r.left) / r.width; return f >= region.start && f <= region.end; };
+  // In Slice mode the slices can be dragged, and a double-click adds or removes one
+  const slicing = () => bridge.param('play_mode').getValue() === 3;
+  const nearestSlice = (clientX) => {
+    if (!slicing() || !(region.slices || []).length) return -1;
+    const r = wave.getBoundingClientRect(), reach = 6 * (r.width / wave.offsetWidth || 1);
+    return region.slices.findIndex((p, i) => i > 0 && Math.abs(r.left + p * r.width - clientX) < reach);
+  };
+  wave.addEventListener('dblclick', (e) => {
+    if (layerId === null || !slicing()) return;
+    const r = wave.getBoundingClientRect(), f = (e.clientX - r.left) / r.width;
+    if (f <= region.start || f >= region.end) return;
+    const own = (region.slices || []).length ? [...region.slices] : Array.from({ length: 16 }, (_, i) => region.start + i * (region.end - region.start) / 16);
+    region = { ...region, slices: own };
+    const at = nearestSlice(e.clientX);
+    if (at > 0) own.splice(at, 1); else if (own.length < 128) own.push(Math.round(f * 1e6) / 1e6);
+    region = { ...region, slices: own.sort((a, b) => a - b) };
+    notify();
+    scheduleCommit(true);
+  });
   wave.addEventListener('pointermove', (e) => {
     if (wave.hasPointerCapture(e.pointerId)) return;
-    wave.style.cursor = nearest(e.clientX) || (granular() && insideRegion(e.clientX)) ? 'ew-resize' : '';
+    wave.style.cursor = nearest(e.clientX) || nearestSlice(e.clientX) > 0 || (granular() && insideRegion(e.clientX)) ? 'ew-resize' : '';
   });
   wave.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || layerId === null) return;
@@ -155,13 +178,22 @@ export function setupRegions(bridge, ui, displays) {
       wave.addEventListener('pointercancel', up);
       return;
     }
-    if (!key) return;
+    const slice = key ? -1 : nearestSlice(e.clientX);
+    if (!key && slice < 1) return;
     e.preventDefault();
     try { wave.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     dragging++;
+    let moved = false;
     const move = (ev) => {
-      const r = wave.getBoundingClientRect();
-      setPoint(key, (ev.clientX - r.left) / r.width);
+      const r = wave.getBoundingClientRect(), f = (ev.clientX - r.left) / r.width;
+      if (key) { setPoint(key, f); return; }
+      if (!moved && Math.abs(ev.clientX - e.clientX) < 2) return;   // a click isn't a move
+      moved = true;
+      const s = [...region.slices];
+      s[slice] = Math.round(Math.max(s[slice - 1] + MIN_GAP, Math.min((s[slice + 1] ?? region.end) - MIN_GAP, f)) * 1e6) / 1e6;
+      region = { ...region, slices: s };
+      notify();
+      scheduleCommit();
     };
     const up = () => {
       wave.removeEventListener('pointermove', move);

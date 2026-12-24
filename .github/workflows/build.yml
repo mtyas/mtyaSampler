@@ -19,7 +19,7 @@ jobs:
       matrix:
         include:
           - name: macOS
-            os: macos-14
+            os: macos-15
             # One plugin for Apple Silicon and Intel Macs
             configure: -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
           - name: Windows
@@ -54,19 +54,25 @@ jobs:
 
       - name: Build
         shell: bash
-        run: cmake --build build --config Release --parallel 4
+        run: .github/scripts/run.sh cmake --build build --config Release --parallel 4
 
       - name: Engine tests
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then RUN="xvfb-run -a"; fi
-          $RUN build/mtyaEngineTests_artefacts/Release/mtyaEngineTests
+          .github/scripts/run.sh $RUN build/mtyaEngineTests_artefacts/Release/mtyaEngineTests
+
+      - name: Library tests
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then RUN="xvfb-run -a"; fi
+          .github/scripts/run.sh $RUN build/mtyaLibraryTests_artefacts/Release/mtyaLibraryTests
 
       - name: Plugin tests
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then RUN="xvfb-run -a"; fi
-          $RUN build/mtyaPluginTests_artefacts/Release/mtyaPluginTests
+          .github/scripts/run.sh $RUN build/mtyaPluginTests_artefacts/Release/mtyaPluginTests
 
       - name: Sign for local use (macOS)
         if: runner.os == 'macOS'
@@ -78,6 +84,10 @@ jobs:
             codesign --force --deep --sign - "$b"
             codesign --verify --strict "$b"
           done
+
+      - name: Validate plugins (pluginval, clap-validator)
+        shell: bash
+        run: .github/scripts/validate-plugins.sh build
 
       - name: Package
         shell: bash

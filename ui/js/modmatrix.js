@@ -16,7 +16,8 @@ export const SOURCES = [
   ['clfo1', 'Common LFO 1'], ['clfo2', 'Common LFO 2'], ['clfo3', 'Common LFO 3'], ['clfo4', 'Common LFO 4'],
   ['cenv2', 'Common Env 2'], ['cenv3', 'Common Env 3'],
   ['macro1', 'Macro 1'], ['macro2', 'Macro 2'], ['macro3', 'Macro 3'], ['macro4', 'Macro 4'],
-  ['modwheel', 'Mod wheel'], ['aftertouch', 'Aftertouch'], ['velocity', 'Velocity'], ['key', 'Key track (pitch, from C3)']
+  ['modwheel', 'Mod wheel'], ['aftertouch', 'Aftertouch'], ['velocity', 'Velocity'],
+  ['notepressure', 'Note pressure (MPE, poly aftertouch)'], ['noteslide', 'Note slide (MPE, CC 74)'], ['key', 'Key track (pitch, from C3)']
 ];
 const GLOBAL = new Set(['macro1', 'macro2', 'macro3', 'macro4', 'modwheel', 'aftertouch']);
 

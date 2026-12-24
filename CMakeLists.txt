@@ -58,6 +58,8 @@ target_sources(mtyaSampler PRIVATE
     Source/UiResources.cpp
     Source/SampleRecorder.cpp
     Source/InstrumentMap.cpp
+    Source/SampleStreamer.cpp
+    Source/InstrumentImport.cpp
     Source/SamplerEngine.cpp
     Source/SampleLoader.cpp
     Source/FxChain.cpp
@@ -130,6 +132,8 @@ if(MTYA_BUILD_TESTS)
     target_sources(mtyaEngineTests PRIVATE
         tests/EngineTests.cpp
         Source/InstrumentMap.cpp
+        Source/SampleStreamer.cpp
+        Source/InstrumentImport.cpp
         Source/SamplerEngine.cpp
         Source/FxChain.cpp
         Source/SampleTools.cpp)
@@ -138,6 +142,31 @@ if(MTYA_BUILD_TESTS)
         JUCE_USE_CURL=0
         JUCE_STANDALONE_APPLICATION=1)
     target_link_libraries(mtyaEngineTests
+        PRIVATE
+            juce::juce_audio_formats
+            juce::juce_audio_processors
+            juce::juce_dsp
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+endif()
+
+# Streaming, importing, slicing and playing styles, with their own files
+if(MTYA_BUILD_TESTS)
+    juce_add_console_app(mtyaLibraryTests PRODUCT_NAME "mtyaLibraryTests")
+    target_sources(mtyaLibraryTests PRIVATE
+        tests/LibraryTests.cpp
+        Source/InstrumentMap.cpp
+        Source/SampleStreamer.cpp
+        Source/SampleLoader.cpp
+        Source/InstrumentImport.cpp
+        Source/SamplerEngine.cpp
+        Source/SampleTools.cpp)
+    target_compile_definitions(mtyaLibraryTests PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_STANDALONE_APPLICATION=1)
+    target_link_libraries(mtyaLibraryTests
         PRIVATE
             juce::juce_audio_formats
             juce::juce_audio_processors

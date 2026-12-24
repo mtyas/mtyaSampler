@@ -75,6 +75,8 @@ Native functions (JS calls C++):
 | `presetList` | — | `[{ name, category, path }]` |
 | `presetLoad` / `presetSave` | path / name, category | loads or saves `Documents/mtyaSampler/Presets/<Category>/<Name>.mtyapreset` |
 | `presetPrev` / `presetNext` / `presetInit` / `presetCurrent` / `presetReveal` | — | step through the list, the clean Init, report the current one, show the folder |
+| `presetShow` | name, category, path | show this preset's name again (undo went back to its sound) |
+| `compare` | `state`, `toggle` or `copy` | the A/B button: `{ b, message? }`, `b` = B is heard |
 | `importSamples` | — | folder chooser; every audio file becomes layers, mapped by name (async) |
 | `importDropped` | JSON `[{ name, data (base64) }]` | files dropped on the window, saved to `Samples/Dropped`, then imported the same way |
 | `autoMap` / `fillGaps` | — | re-map layers from their file names / close key gaps between zones |
@@ -85,6 +87,15 @@ Native functions (JS calls C++):
 | `presetNew` | name | the clean Init (`ui/clean-init.json`) named after a new Create-page instrument; returns `{ ok, message, instrument }` |
 | `normalize` | layer id | toggles the layer's non-destructive `normalize` flag |
 | `peaks` | layer id, variation | `{ ok, file, meta, seconds, peaks: [[min, max] × 1000] }` for the waveform |
+| `slice` | layer id, variation, how, value | `transients` (sensitivity 0–100), `equal` (number) or `clear` → the sample's `slices` (SampleTools::findTransients); clears `warp` |
+| `findLoop` | layer id, variation | best-matching loop points by correlation (SampleTools::findLoop) |
+| `tempo` | layer id, variation, how, value | `guess`, `set` (BPM), `warp` (strength 0–100: slices to 16ths) or `straight` → the sample's `bpm` and `warp` |
+| `sliceMidi` | layer id, variation, `drag` / `save` | the slices as a MIDI clip |
+| `importInstrument` / `importChoice` | — / path, index | SFZ, DecentSampler, SF2, kits (InstrumentImport). A file with several sounds answers `{ choices, path }`; then `importChoice` loads one (async) |
+| `exportKit` | — | the preset and its samples in one `.mtyakit` zip (async) |
+| `resample` | — | starts or stops recording the main output; stopping adds it as a solo layer |
+| `getSettings` / `setSettings` | — / JSON | `{ mpe, mpeRange, bendRange, memoryMB, tuning }`, plus read-only `tuningName`, `scales`, `followsMts`, `mtsConnected` |
+| `tuning` / `loadTuning` | `standard`, a built-in scale's name, or `mts` with on/off / — | tuning; a file chooser for `.scl` and `.kbm` |
 | `previewFile` / `stopPreview` | path / — | plays a WAV through the output once (Create page "Play") |
 | `chooseFolder` | start folder | `{ ok, path }` |
 | `about` | — | `{ version, format }` for the About box |
@@ -98,7 +109,7 @@ Events (C++ → JS):
 - `recorderState`: `{ status, phase, take, total, saved, lastSaved, count, phaseTime, phaseLen, recSec, maxSec, inDb, clip, voiceInUi, voicePack, peaks[] }`, 30 per second.
 - `recorderTake`: `{ index, file, path, lengthSec, peakDb, clipped, empty, skipped, peaks[], error? }`, once per take.
 - `preset`: `{ name, category, path }` when a preset is loaded, saved or reset.
-- `meters` also carries `rr` (`{ layerId: next round-robin position }`), `previewing`, and `playheads`: `[[layerId, variation, position 0–1], …]` for up to 8 playing notes, newest first (the waveform draws those of the shown sample).
+- `meters` also carries `rr` (`{ layerId: next round-robin position }`), `previewing`, and `playheads`: `[[layerId, variation, position 0–1], …]` for up to 8 playing notes, newest first (the waveform draws those of the shown sample); `memory` (MB of paged samples in memory), `gaps` (blocks where the disk was too slow) and `resampling` (seconds, −1 = off).
 
 Parameters use JUCE's relays. In JS, `getSliderState(id)`, `getToggleState(id)` and `getComboBoxState(id)` are wrapped by `bridge.param(id)`, which offers `getValue`, `setValue`, `getNorm`, `setNorm`, `begin`, `end` and `onChange`.
 
@@ -126,7 +137,7 @@ Parameters use JUCE's relays. In JS, `getSliderState(id)`, `getToggleState(id)` 
 }
 ```
 
-Units: keys and keyswitch are MIDI notes (−1 = none), volume is in dB, pan runs −50…50, times are in ms, `keyTrack` and `velToVol` are percentages. `samples` holds one entry per round-robin variation: a file name, or `{ file, start, end, loopStart, loopEnd }` with that sample's own points as fractions of the file (defaults 0, 1, 0.3, 0.8). The file is a full path, or a bare file name looked up in the optional top-level `"sampleFolder"` (a full path), then under `Documents/mtyaSampler/Recordings` and `Documents/mtyaSampler/Samples` (recursively). Placeholders such as `(drop a sample)` and files that can't be found play a quiet sine at the layer's root.
+Units: keys and keyswitch are MIDI notes (−1 = none), volume is in dB, pan runs −50…50, times are in ms, `keyTrack` and `velToVol` are percentages. `samples` holds one entry per round-robin variation: a file name, or `{ file, start, end, loopStart, loopEnd }` with that sample's own points as fractions of the file (defaults 0, 1, 0.3, 0.8). The file is a full path, or a bare file name looked up in the optional top-level `"sampleFolder"` (a full path), then under `Documents/mtyaSampler/Recordings` and `Documents/mtyaSampler/Samples` (recursively). Optional per sample: `slices` (sorted start points, fractions of the file; without them Slice makes 16 equal ones), `bpm` (its tempo, for `tempo_sync`) and `warp` (`[[place, beat], …]`, sorted; `tempo_sync` then follows these instead of a steady `bpm`). Placeholders such as `(drop a sample)` and files that can't be found play a quiet sine at the layer's root.
 
 How the engine reads the layer fields:
 
@@ -136,12 +147,19 @@ How the engine reads the layer fields:
 - **Voice:** `polyphony` and `steal` apply per layer. `mono` retriggers, `legato` keeps the voice and changes pitch; both return to the last key still held. `glide` slides from the previous note (in poly mode too, when above 0). `choke` > 0 cuts every other voice in the same choke group.
 - **Keyswitch:** a layer with a keyswitch only plays while that keyswitch (or another with the same articulation) was the last one pressed; the lowest one is active at first. Keyswitch notes make no sound. Layers with −1 always play.
 - `output`: Bus 2–4 play on those plugin outputs when the host has switched them on (they skip the FX chain and Master); otherwise on Main.
+- `"mixer"` (top level): `{ "<group>": { volume (dB), pan (−50…50), muted, solo, output } }`, a channel for all layers of a group (`-` for layers without one). Changes reach notes that are already playing within 10 ms. `output` replaces the layers' own when it isn't empty.
 - `normalize: true` applies a gain so the layer's loudest sample peaks at 0 dBFS (the files aren't changed).
 - `filter`, `envs`, `lfos`: the same pattern for the filter (`flt_*`), Env 1–3 (`env1_attack` …) and LFO 1–4 (`lfo1_shape` …), in parameter units (`LayerFilter`, `LayerEnvs`, `LayerLfos`; `filterOf` / `envsOf` / `lfosOf` in the engine). The UI switches are the **Layer** buttons in the Filter, Env and LFO displays.
 - `modRoutes` on a layer: extra routes for that layer only, voice targets only (`Layer::routes`), applied per voice on top of the instrument's.
-- `engine`: `{ "own": true, "play_mode", "stretch_mode", "time_speed", "formant", "tune", "fine", "loop_xfade", "grn_pos", "grn_size", "grn_density", "grn_spray", "grn_pitchrnd", "grn_freeze" }` in parameter units. With `own` true the layer uses these instead of the instrument's knobs (`LayerEngine`; in the UI, `bridge.param()` returns a `ScopedParam` for these ids that edits the selected layer's copy). With `own` false (or absent) it follows the knobs; the copy is kept.
+- `engine`: `{ "own": true, "play_mode", "stretch_mode", "time_speed", "formant", "tune", "fine", "loop_xfade", "grn_pos", "grn_size", "grn_density", "grn_spray", "grn_pitchrnd", "grn_freeze", "tempo_sync" }` in parameter units. With `own` true the layer uses these instead of the instrument's knobs (`LayerEngine`; in the UI, `bridge.param()` returns a `ScopedParam` for these ids that edits the selected layer's copy). With `own` false (or absent) it follows the knobs; the copy is kept.
 
-Playback modes (`play_mode`, global): **One-shot** plays the sample's start→end once, stopping early on key-up via the amp envelope. **Loop** plays into the loop and repeats Loop Start→Loop End with an equal-power crossfade (`loop_xfade`, limited by the audio before the loop start). **Ping-pong** bounces between the loop points. **Slice** splits Start→End into 16; the key's distance from the root picks the slice (root = slice 1), played at its own pitch. **Granular** sprays grains (`grn_size`, `grn_density`, `grn_spray`, `grn_pitchrnd`) around a position that starts at `grn_pos` and moves at normal speed, or stays at `grn_pos` while Freeze is on. Release samples always play as one-shots. Pitch bend is ±2 st; the sustain pedal (CC 64) holds notes.
+Playback modes (`play_mode`, global): **One-shot** plays the sample's start→end once, stopping early on key-up via the amp envelope. **Loop** plays into the loop and repeats Loop Start→Loop End with an equal-power crossfade (`loop_xfade`, limited by the audio before the loop start). **Ping-pong** bounces between the loop points. **Slice** plays one of the sample's `slices` (or of 16 equal parts of Start→End); the key's distance from the root picks the slice (root = slice 1), played at its own pitch. **Granular** sprays grains (`grn_size`, `grn_density`, `grn_spray`, `grn_pitchrnd`) around a position that starts at `grn_pos` and moves at normal speed, or stays at `grn_pos` while Freeze is on. Release samples always play as one-shots. Pitch bend is ±2 st unless set otherwise; the sustain pedal (CC 64) holds notes.
+
+Reading: with `quality` = High, a Kaiser-windowed sinc (`Interpolator.h`: 16 points up to the original pitch, 32 or 64 above it, closing the filter as the pitch rises so nothing aliases); with Fast, and for grains in Granular, 4-point Hermite.
+
+Long files (`SampleData.h`, `SampleStreamer.*`): WAV, AIFF and FLAC files longer than 6 pages of 16384 frames are read in pages, each with 40 frames of its neighbours either side. The start, loop and slice points are read when the instrument loads and stay in memory; the audio thread asks for the pages ahead of each voice through a lock-free queue, and a voice whose first page isn't there yet starts a little later. A background thread fills up to the memory limit and drops the least recently used pages above it. Pages are freed only after every block that could be reading them has ended. Offline, the audio thread waits for the page. Shorter files and other formats are kept in memory whole.
+
+Tempo (`tempo_sync`): the play head's speed becomes host tempo ÷ `bpm`, or follows the `warp` markers. In Resample that changes the pitch too.
 
 Pitch and time (`stretch_mode`, not in Granular): **Resample** reads at the pitch increment. **Stretch** (WSOLA): the play head moves at Speed; 60 ms Hann grains at 50 % overlap read at the pitch, each placed (±8 ms search, normalised cross-correlation over 6 ms) where the waveform best continues the previous grain. **Formant** (PSOLA): grains two source periods long (period detected per file with YIN on load, `SampleData::periodSamples`, falling back to the layer's root), read at the file rate × `formant` shift, started once per output period at the played pitch, kept a whole number of periods apart and refined by correlation; level normalised by grain spacing. Loops and ping-pong move the play head; the grains blend across the loop seam (no X-Fade needed).
 
@@ -166,7 +184,7 @@ Sound design (per voice: sample → filter with drive → modulated pan → Env 
 ]
 ```
 
-Sources: `env1`, `env2`, `env3` (0…1), `lfo1`…`lfo4` (−1…1 × depth) — the playing layer's own when it has them, otherwise the instrument's —, `cenv2`, `cenv3`, `clfo1`…`clfo4` (always the instrument's, "Common"), `velocity` (0…1), `key` ((note − 60) / 60, "key track"), and the global ones `macro1`…`macro4`, `modwheel`, `aftertouch` (0…1). Amount is −100…100 %. Any source can target any voice target or any float parameter; per-voice sources moving a parameter use the most recently started note.
+Sources: `env1`, `env2`, `env3` (0…1), `lfo1`…`lfo4` (−1…1 × depth) — the playing layer's own when it has them, otherwise the instrument's —, `cenv2`, `cenv3`, `clfo1`…`clfo4` (always the instrument's, "Common"), `velocity` (0…1), `notepressure` and `noteslide` (0…1, per note: MPE pressure and CC 74; polyphonic aftertouch without MPE), `key` ((note − 60) / 60, "key track"), and the global ones `macro1`…`macro4`, `modwheel`, `aftertouch` (0…1). Amount is −100…100 %. Any source can target any voice target or any float parameter; per-voice sources moving a parameter use the most recently started note.
 
 | Target | 100 % means |
 |---|---|
@@ -267,3 +285,5 @@ Global sources are applied once per block; per-voice ones per voice. An instrume
 | `macro2` | Macro 2 (Motion) | float | 0 – 100 % | 62 | Macros |
 | `macro3` | Macro 3 (Space) | float | 0 – 100 % | 70 | Macros |
 | `macro4` | Macro 4 (Grit) | float | 0 – 100 % | 22 | Macros |
+| `tempo_sync` | Tempo Sync | bool | on / off | off | Sample |
+| `quality` | Playback Quality | choice | Fast / High | High | Sample |

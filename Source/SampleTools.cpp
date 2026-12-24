@@ -234,6 +234,234 @@ namespace SampleTools
         return r;
     }
 
+    std::vector<int> findTransients (const juce::AudioBuffer<float>& b, double sr, const Layer::Region& region, float sensitivity)
+    {
+        // How much louder each short step is than the ones just before it, in three bands, so a hi-hat is
+        // heard over a ringing bass
+        const int hop = juce::jmax (16, (int) (sr * 0.0029));
+        const int from = juce::jlimit (0, b.getNumSamples(), (int) (region.start * (float) b.getNumSamples()));
+        const int to = juce::jlimit (from, b.getNumSamples(), (int) (region.end * (float) b.getNumSamples()));
+        const int steps = (to - from) / hop;
+        std::vector<int> out { from };
+        if (steps < 8)
+            return out;
+        std::vector<float> onset ((size_t) steps, 0.0f);
+        const auto lowCoefficient = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 250.0 / sr));
+        const auto highCoefficient = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 2500.0 / sr));
+        float low = 0, mid = 0, before[3] { -90, -90, -90 };
+        for (int s = 0; s < steps; ++s)
+        {
+            float energy[3] {};
+            for (int i = from + s * hop; i < from + (s + 1) * hop; ++i)
+            {
+                float x = 0;
+                for (int ch = 0; ch < b.getNumChannels(); ++ch)
+                    x += b.getSample (ch, i);
+                low += lowCoefficient * (x - low);
+                mid += highCoefficient * (x - mid);
+                const float bands[3] { low, mid - low, x - mid };
+                for (int k = 0; k < 3; ++k)
+                    energy[k] += bands[k] * bands[k];
+            }
+            for (int k = 0; k < 3; ++k)
+            {
+                const auto db = juce::jmax (-70.0f, 10.0f * std::log10 (energy[k] / (float) hop + 1.0e-9f));
+                onset[(size_t) s] += juce::jmax (0.0f, db - juce::jmax (before[k], -60.0f));
+                before[k] = db > before[k] ? db : before[k] + 0.25f * (db - before[k]);   // falls slowly, so ripples don't count
+            }
+        }
+
+        // Peaks that stand out from their surroundings
+        const auto threshold = juce::jmap (juce::jlimit (0.0f, 1.0f, sensitivity), 60.0f, 6.0f);
+        const int gap = juce::jmax (2, (int) (0.05 * sr / hop)), around = (int) (0.25 * sr / hop);
+        int last = -gap;
+        for (int s = 1; s < steps; ++s)
+        {
+            const auto value = onset[(size_t) s];
+            if (value < threshold || s - last < gap)
+                continue;
+            bool highest = true;
+            float sum = 0;
+            int num = 0;
+            for (int k = juce::jmax (0, s - around); k < juce::jmin (steps, s + around); ++k)
+            {
+                if (std::abs (k - s) <= 2 && onset[(size_t) k] > value)
+                    highest = false;
+                sum += onset[(size_t) k];
+                ++num;
+            }
+            if (! highest || value < 2.5f * sum / (float) num)
+                continue;
+            last = s;
+
+            // The exact place: where the sound starts to rise towards this step's peak
+            const int a = juce::jmax (from, from + (s - 1) * hop), e = juce::jmin (to, from + (s + 1) * hop);
+            float peak = 0;
+            for (int i = a; i < e; ++i)
+                peak = juce::jmax (peak, std::abs (b.getSample (0, i)));
+            int at = a;
+            while (at < e && std::abs (b.getSample (0, at)) < 0.2f * peak)
+                ++at;
+            at = juce::jmax (from, nearestZeroCrossing (b, juce::jmax (from, at - (int) (0.001 * sr))));
+            if (at - out.back() > (int) (0.03 * sr) && out.size() < 128)
+                out.push_back (at);
+        }
+        return out;
+    }
+
+    Loop findLoop (const juce::AudioBuffer<float>& b, double sr, const Layer::Region& region)
+    {
+        Loop best;
+        const int n = b.getNumSamples();
+        const int from = (int) (region.start * (float) n), to = juce::jmin (n, (int) (region.end * (float) n));
+        const int window = (int) (0.03 * sr);        // how much is compared either side of the seam
+        const int shortest = (int) (0.15 * sr);
+        const int first = juce::jmax (from, from + (to - from) / 5) + window;   // after the attack
+        if (to - first < shortest + 2 * window)
+            return best;
+
+        // Rising zero crossings, evenly thinned out, as possible points
+        const auto* d = b.getReadPointer (0);
+        auto crossings = [&] (int a, int e, int most)
+        {
+            std::vector<int> all;
+            for (int i = juce::jmax (1, a); i < e; ++i)
+                if (d[i - 1] < 0.0f && d[i] >= 0.0f)
+                    all.push_back (i);
+            std::vector<int> some;
+            const auto step = juce::jmax (1.0, (double) all.size() / most);
+            for (double k = 0; k < (double) all.size(); k += step)
+                some.push_back (all[(size_t) k]);
+            return some;
+        };
+        auto likeness = [&] (int s, int e, int stride)
+        {
+            double dot = 0, a2 = 1.0e-12, b2 = 1.0e-12;
+            for (int ch = 0; ch < b.getNumChannels(); ++ch)
+            {
+                const auto* x = b.getReadPointer (ch);
+                for (int k = -window; k < window; k += stride)
+                {
+                    const double p = x[s + k], q = x[e + k];
+                    dot += p * q; a2 += p * p; b2 += q * q;
+                }
+            }
+            // Alike in shape, and about as loud
+            return dot / std::sqrt (a2 * b2) - 0.5 * std::abs (std::log10 (a2 / b2));
+        };
+
+        const int lastEnd = to - window;
+        struct Pair { double score; int s, e; };
+        std::vector<Pair> top;
+        const auto starts = crossings (first, juce::jmin (lastEnd - shortest, from + (to - from) * 7 / 10), 220);
+        const auto ends = crossings (juce::jmax (first + shortest, from + (to - from) / 2), lastEnd, 220);
+        for (const int e : ends)
+            for (const int s : starts)
+                if (e - s >= shortest)
+                {
+                    // Longer loops sound less mechanical: a small preference
+                    const auto score = likeness (s, e, 8) + 0.04 * (double) (e - s) / (to - from);
+                    if (top.size() < 24 || score > top.back().score)
+                    {
+                        top.insert (std::upper_bound (top.begin(), top.end(), score, [] (double x, const Pair& p) { return x > p.score; }), { score, s, e });
+                        if (top.size() > 24)
+                            top.pop_back();
+                    }
+                }
+        // The best few again with every sample, moving the end a little
+        double bestScore = -10;
+        for (const auto& p : top)
+            for (int shift = -24; shift <= 24; ++shift)
+            {
+                const int e = p.e + shift;
+                if (e + window >= n || e - p.s < shortest)
+                    continue;
+                const auto exact = likeness (p.s, e, 1), score = exact + 0.04 * (double) (e - p.s) / (to - from);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = { p.s, e, (float) juce::jlimit (0.0, 1.0, exact) };
+                }
+            }
+        return best;
+    }
+
+    double guessTempo (double seconds)
+    {
+        if (seconds <= 0.05)
+            return 0;
+        double beats = 1;
+        while (beats * 60.0 / seconds < 80.0 && beats < 1024)
+            beats *= 2;
+        const auto bpm = beats * 60.0 / seconds;
+        return std::abs (bpm - std::round (bpm)) < 0.15 ? std::round (bpm) : std::round (bpm * 100.0) / 100.0;
+    }
+
+    juce::var warpToGrid (const Layer::Region& r, double totalSeconds, double bpm, float strength)
+    {
+        juce::Array<juce::var> out;
+        if (bpm <= 0 || totalSeconds <= 0)
+            return out;
+        double lastBeat = -1;
+        auto add = [&] (double place, double beat)
+        {
+            if (beat <= lastBeat + 0.02)
+                return;
+            out.add (juce::Array<juce::var> { std::round (place * 1.0e6) / 1.0e6, std::round (beat * 1.0e4) / 1.0e4 });
+            lastBeat = beat;
+        };
+        auto beatOf = [&] (double place) { return (place - r.start) * totalSeconds * bpm / 60.0; };
+        for (const auto s : r.slices)
+        {
+            const auto beat = beatOf (s), grid = std::round (beat * 4.0) / 4.0;
+            add (s, juce::jmax (0.0, beat + strength * (grid - beat)));
+        }
+        const auto end = beatOf (r.end);
+        add (r.end, end + strength * (std::round (end * 4.0) / 4.0 - end));
+        return out;
+    }
+
+    bool writeSliceMidi (const juce::File& file, const Layer::Region& r, double totalSeconds, double bpm, int root)
+    {
+        constexpr int ticks = 960;
+        auto slices = r.slices;
+        if (slices.empty())
+            for (int i = 0; i < 16; ++i)
+                slices.push_back (r.start + (r.end - r.start) * (float) i / 16.0f);
+        if (bpm <= 0)
+            bpm = 120;
+        auto tick = [&] (double place)
+        {
+            // Warped recordings play at their markers' beats
+            double beat = (place - r.start) * totalSeconds * bpm / 60.0;
+            for (size_t i = 1; i < r.warp.size(); ++i)
+                if (place <= r.warp[i].first || i + 1 == r.warp.size())
+                {
+                    const auto &a = r.warp[i - 1], &c = r.warp[i];
+                    beat = a.second + (place - a.first) / juce::jmax (1.0e-9, (double) c.first - a.first) * (c.second - a.second);
+                    break;
+                }
+            return std::round (juce::jmax (0.0, beat) * ticks);
+        };
+        juce::MidiMessageSequence track;
+        track.addEvent (juce::MidiMessage::tempoMetaEvent ((int) (60000000.0 / bpm)));
+        track.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4));
+        for (size_t i = 0; i < slices.size() && root + (int) i < 128; ++i)
+        {
+            const auto on = tick (slices[i]), off = tick (i + 1 < slices.size() ? slices[i + 1] : r.end);
+            track.addEvent (juce::MidiMessage::noteOn (1, root + (int) i, (juce::uint8) 100), on);
+            track.addEvent (juce::MidiMessage::noteOff (1, root + (int) i), juce::jmax (on + 1, off - 1));
+        }
+        track.updateMatchedPairs();
+        track.addEvent (juce::MidiMessage::endOfTrack(), tick (r.end));
+        juce::MidiFile midi;
+        midi.setTicksPerQuarterNote (ticks);
+        midi.addTrack (track);
+        file.deleteFile();
+        juce::FileOutputStream out (file);
+        return out.openedOk() && midi.writeTo (out);
+    }
+
     juce::String fileOf (const juce::var& entry)
     {
         return entry.isObject() ? entry["file"].toString() : entry.toString();
@@ -249,13 +477,24 @@ namespace SampleTools
         r.end = f ("end", r.end);
         r.loopStart = f ("loopStart", r.loopStart);
         r.loopEnd = f ("loopEnd", r.loopEnd);
+        if (const auto* slices = entry["slices"].getArray())
+            for (const auto& s : *slices)
+                r.slices.push_back ((float) (double) s);
+        r.bpm = f ("bpm", 0);
+        if (const auto* warp = entry["warp"].getArray())
+            for (const auto& w : *warp)
+                r.warp.push_back ({ (float) (double) w[0], (float) (double) w[1] });
         return r;
     }
 
     juce::var withRegion (const juce::var& entry, const Layer::Region& r)
     {
         auto round6 = [] (float x) { return std::round ((double) x * 1.0e6) / 1.0e6; };
+        // Slices, tempo and warp markers stay as they are
         auto* o = new juce::DynamicObject();
+        for (const auto* keep : { "slices", "bpm", "warp" })
+            if (entry.isObject() && entry.hasProperty (keep))
+                o->setProperty (keep, entry[keep]);
         o->setProperty ("file", fileOf (entry));
         o->setProperty ("start", round6 (r.start));
         o->setProperty ("end", round6 (r.end));

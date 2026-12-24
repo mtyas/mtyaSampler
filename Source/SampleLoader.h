@@ -17,6 +17,12 @@ public:
     // Any thread.
     void load (const juce::String& instrumentJson);
 
+    // Audio thread, offline rendering only: waits until the newest instrument is ready to play
+    void waitUntilReady();
+
+    // Reads long files from disk while they play
+    SampleStreamer streamer;
+
     // Totals for the newest map, for the UI.
     std::atomic<int> loadedSamples { 0 }, missingSamples { 0 };
     std::atomic<bool> busy { false };
@@ -28,7 +34,7 @@ private:
     void run() override;
 
     SamplerEngine& engine;
-    SampleCache cache;
+    SampleCache cache { &streamer };
 
     mutable juce::CriticalSection lock;
     juce::String pendingJson;

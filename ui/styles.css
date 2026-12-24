@@ -118,13 +118,18 @@ button { cursor: pointer; }
 .brand .word b { font-weight: 700; color: var(--acc); }
 .nav { margin-left: 12px; }
 .nav button { height: 28px; padding: 0 14px; font-size: 12px; }
-.preset { display: flex; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; width: 420px; }
+.preset { display: flex; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; width: 404px; }
+.history { display: flex; gap: 4px; }
+.history .icon-btn:disabled { opacity: .4; cursor: default; }
+.icon-btn.ab { width: 40px; gap: 6px; font-size: 12px; }
+.icon-btn.ab b { opacity: .35; }
+.icon-btn.ab[data-side="a"] b:first-child, .icon-btn.ab[data-side="b"] b:last-child { opacity: 1; color: var(--acc); }
 .preset .icon-btn { width: 32px; height: 32px; border: 0; }
 .preset .name { flex: 1; display: flex; flex-direction: column; align-items: center; line-height: 1.15; }
 .preset .name b { font-size: 14px; font-weight: 600; }
 .preset .name span { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .preset .btn { height: 32px; border: 0; text-transform: none; letter-spacing: .04em; font-size: 12px; }
-.stats { display: flex; align-items: center; gap: 18px; }
+.stats { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
 .stat { display: flex; flex-direction: column; line-height: 1.2; }
 .stat span:first-child { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .stat span:last-child { font-family: var(--mono); font-size: 12px; }
@@ -507,3 +512,32 @@ td.grp { font-family: var(--font); font-size: 12px; color: var(--muted); }
 .editor .ph-left .file { flex-shrink: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 #sel-file-meta { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .root-tag, .rr-pick, .own-toggle { flex-shrink: 0; }
+
+/* ---------- tools.js: slices, tempo, mixer, settings, resample ---------- */
+.editor-tools { gap: 5px; }
+.editor-tools .seg button { height: 20px; }
+.tool-row { gap: 4px 6px; }
+.tool-row .btn { height: 21px; }
+.num { width: 58px; height: 26px; border-radius: 4px; background: var(--well); border: 1px solid #2C3035; padding: 0 7px; font-family: var(--mono); font-size: 12px; color: var(--text); }
+.num.wide { width: 86px; }
+.num:focus { border-color: var(--acc); outline: none; }
+.num:disabled { opacity: .45; }
+.mixer { display: flex; flex-direction: column; gap: 10px; max-height: 420px; overflow-y: auto; }
+.mix-row { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--line-2); }
+.mix-name { display: flex; align-items: center; gap: 6px; }
+.mix-name b { flex: 1; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mix-row .auto-thr { grid-template-columns: 52px 1fr 64px; }
+.settings { display: flex; flex-direction: column; gap: 10px; }
+.settings[hidden] { display: none; }
+.set-row { display: grid; grid-template-columns: 170px auto 1fr; align-items: center; gap: 12px; min-height: 26px; font-size: 13px; }
+.set-row .meta { white-space: normal; }
+.set-row select { width: 200px; }
+.set-row input[type="checkbox"] { width: 16px; height: 16px; justify-self: start; accent-color: var(--acc); }
+.set-row .btn { justify-self: start; }
+.resample i { width: 8px; height: 8px; border-radius: 50%; background: var(--rec); }
+.resample { gap: 6px; }
+.resample.rec { border-style: solid; border-color: var(--rec); color: var(--text); }
+.choice-search { height: 30px; border-radius: 4px; background: var(--well); border: 1px solid #2C3035; padding: 0 10px; font-size: 13px; color: var(--text); }
+.choice-list { display: flex; flex-direction: column; max-height: 460px; overflow-y: auto; }
+.choice { height: 30px; flex-shrink: 0; text-align: left; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; color: var(--text); font-size: 13px; }
+.choice:hover, .choice:focus-visible { background: var(--btn); }

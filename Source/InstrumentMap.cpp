@@ -67,8 +67,23 @@ int InstrumentMap::applyVelocityCurve (int velocity) const noexcept
     return juce::jlimit (1, 127, juce::roundToInt (y * 127.0f));
 }
 
+double Layer::Region::framesPerBeat (double position, double length, double fileRate) const noexcept
+{
+    if (warp.size() >= 2)
+    {
+        size_t i = 1;
+        while (i + 1 < warp.size() && position >= warp[i].first)
+            ++i;
+        const auto beats = (double) warp[i].second - warp[i - 1].second;
+        const auto frames = ((double) warp[i].first - warp[i - 1].first) * length;
+        if (beats > 1.0e-3 && frames > 1.0)
+            return frames / beats;
+    }
+    return bpm > 0 ? fileRate * 60.0 / bpm : 0.0;
+}
+
 // ---------------- SampleCache ----------------
-SampleCache::SampleCache()
+SampleCache::SampleCache (SampleStreamer* s) : streamer (s)
 {
     formats.registerBasicFormats();
 }
@@ -121,21 +136,83 @@ SamplePtr SampleCache::load (const juce::File& file)
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0)
         return nullptr;
 
-    // RAM only for now (disk streaming later). Cap at 10 minutes so a stray long file can't eat memory.
-    const auto maxLength = (juce::int64) (reader->sampleRate * 600.0);
-    const auto length = (int) juce::jmin (reader->lengthInSamples, maxLength);
     const auto channels = (int) juce::jlimit (1u, 2u, reader->numChannels);
-
     auto s = std::make_shared<SampleData>();
-    s->audio.setSize (channels, length);
-    reader->read (&s->audio, 0, length, 0, true, channels > 1);
     s->sampleRate = reader->sampleRate;
-    s->peak = juce::jmax (1.0e-6f, s->audio.getMagnitude (0, length));
-    // The pitch period, for Formant mode's pitch-synchronous grains (0 when there's no clear pitch)
-    if (const auto hz = SampleTools::detectPitchHz (s->audio, s->sampleRate); hz > 0)
-        s->periodSamples = (float) (s->sampleRate / hz);
+    s->channels = channels;
     s->path = file.getFullPathName();
+
+    // Long files in formats that can jump to any place are read while they play. MP3 and Ogg can't, so they go into
+    // RAM, up to 10 minutes.
+    constexpr int longEnough = 6 * PagedAudio::pageFrames;
+    juce::AudioBuffer<float> beginning;
+    const juce::AudioBuffer<float>* analysed = &s->audio;
+    if (streamer != nullptr && reader->lengthInSamples > longEnough && file.hasFileExtension ("wav;aif;aiff;flac"))
+    {
+        s->length = (int) juce::jmin (reader->lengthInSamples, (juce::int64) 0x7fff0000);
+        s->paged = std::make_unique<PagedAudio> ((s->length + PagedAudio::pageFrames - 1) / PagedAudio::pageFrames, channels, streamer->counter());
+        const auto num = (int) juce::jmin ((double) s->length, s->sampleRate * 1.5);
+        beginning.setSize (channels, num);
+        reader->read (&beginning, 0, num, 0, true, channels > 1);
+        analysed = &beginning;
+        streamer->add (s);
+    }
+    else
+    {
+        s->length = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 600.0));
+        s->audio.setSize (channels, s->length);
+        reader->read (&s->audio, 0, s->length, 0, true, channels > 1);
+        s->peak = juce::jmax (1.0e-6f, s->audio.getMagnitude (0, s->length));
+    }
+    // The pitch period, for Formant mode's pitch-synchronous grains (0 when there's no clear pitch)
+    if (const auto hz = SampleTools::detectPitchHz (*analysed, s->sampleRate); hz > 0)
+        s->periodSamples = (float) (s->sampleRate / hz);
     return s;
+}
+
+void SampleCache::prepare (const SamplePtr& s, const Layer::Region& region)
+{
+    if (s->paged == nullptr)
+        return;
+    auto& paged = *s->paged;
+    std::vector<int> places;
+    auto want = [&] (double fraction, int numPages)
+    {
+        const int first = (int) (fraction * s->length) / PagedAudio::pageFrames;
+        for (int i = first; i < juce::jmin (paged.count, first + numPages); ++i)
+            if (! paged.keep[(size_t) i].load())
+                places.push_back (i);
+    };
+    want (region.start, 3);        // 0.7 to 1 s at 44.1 kHz: plenty of time to fetch what follows
+    want (region.loopStart, 2);
+    for (const auto slice : region.slices)
+        want (slice, 1);
+    if (places.empty())
+        return;
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (juce::File (s->path)));
+    if (reader == nullptr)
+        return;
+    for (const int page : places)
+    {
+        paged.keep[(size_t) page] = true;
+        SampleStreamer::load (*s, page, *reader);
+    }
+}
+
+float SampleCache::peakOf (const SamplePtr& s)
+{
+    if (s->peak.load() > 0.0f)
+        return s->peak.load();
+    float peak = 1.0e-6f;
+    if (std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (juce::File (s->path))); reader != nullptr)
+    {
+        juce::Range<float> ranges[2];
+        reader->readMaxLevels (0, s->length, ranges, s->channels);
+        for (int ch = 0; ch < s->channels; ++ch)
+            peak = juce::jmax (peak, std::abs (ranges[ch].getStart()), std::abs (ranges[ch].getEnd()));
+    }
+    s->peak = peak;
+    return peak;
 }
 
 SamplePtr SampleCache::missingTone (int rootNote)
@@ -149,6 +226,7 @@ SamplePtr SampleCache::missingTone (int rootNote)
     const int length = (int) (sr * 2.0), fade = (int) (sr * 0.01);
     auto s = std::make_shared<SampleData>();
     s->audio.setSize (1, length);
+    s->length = length;
     s->sampleRate = sr;
     s->missing = true;
     s->peak = 0.25f;
@@ -242,6 +320,22 @@ static Layer::Region parseRegion (const juce::var& entry)
     r.loopEnd = juce::jlimit (r.start, r.end, f ("loopEnd", r.loopEnd));
     if (r.loopEnd < r.loopStart)
         std::swap (r.loopStart, r.loopEnd);
+    if (const auto* slices = entry["slices"].getArray())
+    {
+        for (const auto& s : *slices)
+            r.slices.push_back ((float) juce::jlimit (0.0, 1.0, (double) s));
+        std::sort (r.slices.begin(), r.slices.end());
+        if (r.slices.size() > 128)
+            r.slices.resize (128);
+    }
+    r.bpm = (float) juce::jlimit (0.0, 1000.0, numOr (entry["bpm"], 0));
+    if (const auto* warp = entry["warp"].getArray())
+        for (const auto& w : *warp)
+        {
+            const std::pair<float, float> point { (float) juce::jlimit (0.0, 1.0, (double) w[0]), (float) (double) w[1] };
+            if (r.warp.empty() || (point.first > r.warp.back().first && point.second > r.warp.back().second))
+                r.warp.push_back (point);
+        }
     return r;
 }
 
@@ -266,6 +360,7 @@ static LayerEngine parseEngine (const juce::var& e)
     r.grnSpray = (float) (num ("grn_spray", 0, 0, 100) * 0.01);
     r.grnPitchRnd = (float) num ("grn_pitchrnd", 0, 0, 48);
     r.grnFreeze = (bool) e["grn_freeze"];
+    r.tempoSync = (bool) e["tempo_sync"];
     return r;
 }
 
@@ -389,6 +484,13 @@ std::unique_ptr<InstrumentMap> buildInstrumentMap (const juce::var& json, Sample
     for (const auto& l : *layers)
         anySolo = anySolo || (bool) l["solo"];
 
+    // The mixer works on whole groups (microphones, instruments of a kit)
+    const auto mixer = json["mixer"];
+    bool anyGroupSolo = false;
+    if (auto* groups = mixer.getDynamicObject())
+        for (const auto& g : groups->getProperties())
+            anyGroupSolo = anyGroupSolo || (bool) g.value["solo"];
+
     juce::StringArray rrGroups, articulations;
     int index = 0;
 
@@ -397,8 +499,23 @@ std::unique_ptr<InstrumentMap> buildInstrumentMap (const juce::var& json, Sample
         ++index;
         if ((bool) l["muted"] || (anySolo && ! (bool) l["solo"]))
             continue;
+        const auto mixName = l["group"].toString();
+        const auto channel = mixer.isObject() ? mixer[juce::Identifier (mixName.isEmpty() ? juce::String ("-") : mixName)] : juce::var();
+        const bool groupMuted = (bool) channel["muted"] || (anyGroupSolo && ! (bool) channel["solo"]);
 
         Layer layer;
+        const auto mixKey = mixName.hashCode64();
+        auto mixSlot = std::find_if (map->mix.begin(), map->mix.end(), [mixKey] (const auto& g) { return g.key == mixKey; });
+        if (mixSlot == map->mix.end())
+        {
+            const auto g = groupMuted ? 0.0f : dbToGain (numOr (channel["volume"], 0));
+            const auto p = (float) juce::jlimit (-1.0, 1.0, numOr (channel["pan"], 0) / 50.0);
+            map->mix.push_back ({ mixKey, g * juce::jmin (1.0f, 1.0f - p), g * juce::jmin (1.0f, 1.0f + p) });
+            mixSlot = std::prev (map->mix.end());
+        }
+        if (groupMuted)
+            continue;
+        layer.mixGroup = (int) std::distance (map->mix.begin(), mixSlot);
         layer.id = l["id"].isVoid() ? (juce::int64) (100000 + index) : (juce::int64) l["id"];
 
         layer.lo   = juce::jlimit (0, 127, intOr (l["lo"], 0));
@@ -426,7 +543,9 @@ std::unique_ptr<InstrumentMap> buildInstrumentMap (const juce::var& json, Sample
         auto groupName = l["rrGroup"].toString().trim();
         if (groupName.isEmpty())
             groupName = "#layer" + juce::String (index);
-        layer.rrGroup = rrGroups.indexOf (groupName);
+        const auto* names = l["samples"].getArray();
+        const bool rotates = l["rrGroup"].toString().trim().isNotEmpty() || (names != nullptr && names->size() > 1);
+        layer.rrGroup = rotates ? rrGroups.indexOf (groupName) : Layer::noRRGroup;
         if (layer.rrGroup < 0)
         {
             layer.rrGroup = rrGroups.size();
@@ -447,6 +566,8 @@ std::unique_ptr<InstrumentMap> buildInstrumentMap (const juce::var& json, Sample
             layer.regions.push_back ({});
         }
 
+        for (size_t k = 0; k < layer.samples.size(); ++k)
+            cache.prepare (layer.samples[k], layer.regions[k]);
         for (const auto& s : layer.samples)
             ++(s->missing ? map->missingSamples : map->loadedSamples);
 
@@ -463,18 +584,22 @@ std::unique_ptr<InstrumentMap> buildInstrumentMap (const juce::var& json, Sample
         {
             float peak = 0;
             for (const auto& smp : layer.samples)
-                peak = juce::jmax (peak, smp->peak);
+                peak = juce::jmax (peak, cache.peakOf (smp));
             layer.normalizeGain = peak > 0 ? juce::jmin (1000.0f, 1.0f / peak) : 1.0f;
         }
 
-        auto& groupSize = map->rrGroupSizes[(size_t) layer.rrGroup];
-        groupSize = juce::jmax (groupSize, (int) layer.samples.size());
+        if (layer.rrGroup != Layer::noRRGroup)
+        {
+            auto& groupSize = map->rrGroupSizes[(size_t) layer.rrGroup];
+            groupSize = juce::jmax (groupSize, (int) layer.samples.size());
+        }
 
         layer.gain = dbToGain (numOr (l["volume"], 0));
         const auto pan = (float) juce::jlimit (-1.0, 1.0, numOr (l["pan"], 0) / 50.0);
         layer.panL = juce::jmin (1.0f, 1.0f - pan);
         layer.panR = juce::jmin (1.0f, 1.0f + pan);
-        const auto out = l["output"].toString();
+        const auto groupOut = channel["output"].toString();   // the mixer's choice, unless it's left to the layers
+        const auto out = groupOut.isNotEmpty() ? groupOut : l["output"].toString();
         layer.output = out.startsWith ("Bus ") ? juce::jlimit (0, 3, out.getTrailingIntValue() - 1) : 0;
 
         layer.releaseGain    = dbToGain (numOr (l["releaseVolume"], -6));

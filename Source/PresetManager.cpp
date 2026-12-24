@@ -59,13 +59,8 @@ juce::var PresetManager::list() const
     return out;
 }
 
-juce::var PresetManager::save (const juce::String& newName, const juce::String& newCategory)
+juce::var PresetManager::toJson (const juce::String& presetName, const juce::String& presetCategory) const
 {
-    const auto cleanName = juce::File::createLegalFileName (newName.trim());
-    if (cleanName.isEmpty())
-        return result (false, "Give the preset a name");
-    const auto cleanCategory = juce::File::createLegalFileName (newCategory.trim());
-
     auto* params = new juce::DynamicObject();
     for (auto* p : proc.getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
@@ -74,16 +69,25 @@ juce::var PresetManager::save (const juce::String& newName, const juce::String& 
     auto* preset = new juce::DynamicObject();
     preset->setProperty ("format", "mtyaSampler preset");
     preset->setProperty ("version", 1);
-    preset->setProperty ("name", newName.trim());
-    preset->setProperty ("category", newCategory.trim());
+    preset->setProperty ("name", presetName);
+    preset->setProperty ("category", presetCategory);
     preset->setProperty ("params", juce::var (params));
     preset->setProperty ("instrument", juce::JSON::parse (proc.getInstrumentJson()));
+    return juce::var (preset);
+}
+
+juce::var PresetManager::save (const juce::String& newName, const juce::String& newCategory)
+{
+    const auto cleanName = juce::File::createLegalFileName (newName.trim());
+    if (cleanName.isEmpty())
+        return result (false, "Give the preset a name");
+    const auto cleanCategory = juce::File::createLegalFileName (newCategory.trim());
 
     auto dir = cleanCategory.isEmpty() ? folder() : folder().getChildFile (cleanCategory);
     if (! dir.createDirectory())
         return result (false, "Couldn't create " + dir.getFullPathName());
     const auto file = dir.getChildFile (cleanName + extension);
-    if (! file.replaceWithText (juce::JSON::toString (juce::var (preset))))
+    if (! file.replaceWithText (juce::JSON::toString (toJson (newName.trim(), newCategory.trim()))))
         return result (false, "Couldn't write " + file.getFullPathName());
 
     setCurrent (newName.trim(), newCategory.trim(), file.getFullPathName());
@@ -95,7 +99,13 @@ juce::var PresetManager::load (const juce::File& file)
     const auto json = juce::JSON::parse (file.loadFileAsString());
     if (! json.isObject() || ! json["instrument"].isObject())
         return result (false, "“" + file.getFileName() + "” isn't an mtyaSampler preset");
+    const auto rel = file.getParentDirectory() == folder() ? juce::String() : file.getParentDirectory().getRelativePathFrom (folder());
+    return apply (json, json["name"].toString().isNotEmpty() ? json["name"].toString() : file.getFileNameWithoutExtension(),
+                  json["category"].isVoid() ? rel : json["category"].toString(), file.getFullPathName());
+}
 
+juce::var PresetManager::apply (const juce::var& json, const juce::String& newName, const juce::String& newCategory, const juce::String& newPath)
+{
     // Parameters the preset doesn't mention go back to their defaults, so every preset sounds the same each time.
     const auto& values = json["params"];
     for (auto* p : proc.getParameters())
@@ -109,9 +119,7 @@ juce::var PresetManager::load (const juce::File& file)
         }
 
     proc.setInstrumentJson (juce::JSON::toString (json["instrument"]), true);
-    const auto rel = file.getParentDirectory() == folder() ? juce::String() : file.getParentDirectory().getRelativePathFrom (folder());
-    setCurrent (json["name"].toString().isNotEmpty() ? json["name"].toString() : file.getFileNameWithoutExtension(),
-                json["category"].isVoid() ? rel : json["category"].toString(), file.getFullPathName());
+    setCurrent (newName, newCategory, newPath);
     return result (true, "Loaded “" + name + "”");
 }
 

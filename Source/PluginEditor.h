@@ -25,6 +25,8 @@ private:
     juce::var handleCommand (const juce::String& name, const juce::Array<juce::var>& args);
     bool handleAsyncCommand (const juce::String& name, const juce::Array<juce::var>& args,
                              juce::WebBrowserComponent::NativeFunctionCompletion& done);
+    void importInstrument (const juce::File&, int choice, juce::WebBrowserComponent::NativeFunctionCompletion);
+    juce::var tuningCommand (const juce::Array<juce::var>& args);
     void emitPreset();
     void pollLearn();
 

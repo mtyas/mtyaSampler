@@ -22,6 +22,11 @@
       <button data-page="layers" aria-pressed="false">Layers</button>
       <button data-page="create" aria-pressed="false">Create</button>
     </nav>
+    <div class="history">
+      <button class="icon-btn" id="undo-btn" aria-label="Undo" disabled><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3 L2.5 6.5 L6 10 M2.5 6.5 H10 a3.5 3.5 0 0 1 0 7 H7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button class="icon-btn" id="redo-btn" aria-label="Redo" disabled><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 L13.5 6.5 L10 10 M13.5 6.5 H6 a3.5 3.5 0 0 0 0 7 H9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button class="icon-btn ab" id="ab-btn" data-side="a" aria-label="Compare A and B" title="Compare two versions of the sound: click to switch between A and B, right-click to copy this one to the other. The Undo steps start again after a switch"><b>A</b><b>B</b></button>
+    </div>
   </div>
   <div class="preset">
     <button class="icon-btn" aria-label="Previous preset" data-action="presetPrev"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 2 L4 7 L9 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -29,6 +34,7 @@
     <button class="icon-btn" aria-label="Next preset" data-action="presetNext"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M5 2 L10 7 L5 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn" data-action="presetBrowse">Browse</button>
     <button class="btn" data-action="presetSave">Save</button>
+    <button class="icon-btn" id="settings-btn" aria-label="Settings" title="Settings: quality, MPE, tuning, memory"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4 H9 M13 4 H14 M2 12 H3 M7 12 H14 M2 8 H5 M9 8 H14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="11" cy="4" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="5" cy="12" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   </div>
   <div class="stats">
     <div class="stat"><span>Voices</span><span id="stat-voices">00 / 96</span></div>
@@ -50,6 +56,7 @@
           <div class="seg mono rr-pick" role="group" aria-label="Round-robin variation to edit" id="rr-pick" hidden></div>
           <button class="toggle own-toggle" id="own-engine" data-own="engine" aria-pressed="false"
                   title="Off: this layer follows the instrument's sample and granular knobs. On: it has its own (playback mode, engine, speed, formant, tune, X-fade, grain settings).">Own settings</button>
+          <button class="toggle" data-toggle="tempo_sync" title="Play the sample at the project tempo (set its own tempo under Tempo)">Sync</button>
         </div>
         <div class="seg lg" role="group" aria-label="Playback mode" data-choice="play_mode"></div>
       </div>
@@ -82,6 +89,9 @@
             <button class="btn" id="auto-points" data-keep-pop title="Find start and end from the sound level">Auto S/E</button>
             <button class="btn" data-action="snapZero" title="Move this sample's points to zero crossings">Snap 0×</button>
             <button class="btn" data-action="normalize" title="Turn this layer up to 0 dB (files unchanged)">Normalize</button>
+            <button class="btn" id="find-loop" title="Find the two points where the sound repeats most smoothly">Find loop</button>
+            <button class="btn" id="slice-btn" data-keep-pop title="Cut the sample at its hits, one key per slice">Slices</button>
+            <button class="btn" id="tempo-btn" data-keep-pop title="The sample's tempo, and warping to the beat">Tempo</button>
           </div>
         </div>
       </div>
@@ -93,7 +103,10 @@
         <button class="btn" data-page-link="layers">Mapping <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6 H10 M7 3 L10 6 L7 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
       <div class="mlist" id="mini-layers"></div>
-      <button class="btn ghost" style="height:30px;flex-shrink:0" data-action="addLayer">+ Add layer or drop samples</button>
+      <div style="display:flex;gap:6px;flex-shrink:0">
+        <button class="btn ghost" style="height:30px;flex:1;padding:0 6px" data-action="addLayer">+ Add layer or drop samples</button>
+        <button class="btn ghost resample" id="resample" style="height:30px" aria-pressed="false" title="Record what mtyaSampler plays, effects included, into a new layer"><i aria-hidden="true"></i><span>Rec output</span></button>
+      </div>
     </section>
   </div>
 
@@ -194,7 +207,7 @@
         <div class="ph" style="height:24px">
           <h2 class="h">Key / Velocity Map</h2>
           <div class="seg neutral" role="group" aria-label="Show group" id="group-filter"></div>
-          <div style="display:flex;gap:6px"><button class="btn" style="height:24px" data-action="fillGaps">Fill gaps</button><button class="btn" style="height:24px" data-action="autoMap">Auto-map by name</button></div>
+          <div style="display:flex;gap:6px"><button class="btn" style="height:24px" id="mixer-btn" data-keep-pop title="Volume, pan, mute and solo for each group">Mixer</button><button class="btn" style="height:24px" data-action="fillGaps">Fill gaps</button><button class="btn" style="height:24px" data-action="autoMap">Auto-map by name</button></div>
         </div>
         <div class="map-area">
           <div class="vaxis" aria-hidden="true"><span>127</span><span>96</span><span>64</span><span>32</span><span>0</span></div>
@@ -210,6 +223,8 @@
         <div class="ph">
           <h2 class="h">All Layers</h2>
           <div style="display:flex;gap:6px">
+            <button class="btn" style="height:22px" id="import-inst" title="SFZ, DecentSampler, SoundFont 2 or mtyaSampler kit">Import instrument…</button>
+            <button class="btn" style="height:22px" id="export-kit" title="Save the sound and all its samples in one file">Export kit…</button>
             <button class="btn" style="height:22px" data-action="importSamples">Import folder…</button>
             <button class="btn" style="height:22px" data-action="addLayer">Add</button>
             <button class="btn" style="height:22px" data-action="duplicateLayer">Duplicate</button>
@@ -245,6 +260,19 @@
     <aside class="panel inspector" aria-label="Layer inspector" id="inspector"></aside>
   </div>
 </main>
+
+<!-- ===== SETTINGS (shown in a dialog by tools.js) ===== -->
+<div class="settings" id="settings-panel" hidden>
+  <div class="set-row"><span>Interpolation</span><div class="seg" role="group" aria-label="Interpolation quality" data-choice="quality"></div>
+    <span class="meta">High keeps transposed notes clean. Fast saves CPU.</span></div>
+  <div class="set-row"><label for="set-bend">Pitch bend range</label><input class="num" id="set-bend" type="number" min="0" max="48"><span class="meta">semitones</span></div>
+  <div class="set-row"><label for="set-mpe">MPE keyboard</label><input id="set-mpe" type="checkbox"><span class="meta">Bend, pressure and slide for every note</span></div>
+  <div class="set-row"><label for="set-mpe-range">MPE bend range</label><input class="num" id="set-mpe-range" type="number" min="1" max="96"><span class="meta">semitones, as set on the keyboard (usually 48)</span></div>
+  <div class="set-row"><label for="set-tuning">Tuning</label><select id="set-tuning"></select><button class="btn" id="load-scala">Load .scl / .kbm…</button></div>
+  <div class="set-row"><label for="set-mts">Follow MTS-ESP</label><input id="set-mts" type="checkbox"><span class="meta" id="mts-state"></span></div>
+  <div class="set-row"><label for="set-memory">Memory for long samples</label><input class="num wide" id="set-memory" type="number" min="64" max="262144" step="64"><span class="meta">MB. Longer files play from disk.</span></div>
+  <div class="set-row"><span></span><span class="meta" id="memory-state"></span></div>
+</div>
 
 <!-- ===== CREATE PAGE: sample-recording assistant ===== -->
 <main class="page" id="page-create" hidden>

@@ -33,13 +33,17 @@ class Emitter {
   emit(...a) { this.fns.forEach((f) => f(...a)); }
 }
 
+// Fires with a parameter id just before the page changes it (not for changes from the host), "*" before a preset loads,
+// "" when the page is about to write the instrument
+const editEv = new Emitter();
+
 // ---------- parameter wrappers ----------
 class MockParam {
   constructor(spec) { this.spec = spec; this.value = spec.default; this.ev = new Emitter(); }
   getValue() { return this.value; }
   getNorm() { return toNorm(this.spec, this.value); }
   setNorm(n) { this.setValue(fromNorm(this.spec, n)); }
-  setValue(v) { if (v === this.value) return; this.value = v; this.ev.emit(v); }
+  setValue(v) { if (v === this.value) return; editEv.emit(this.spec.id); this.value = v; this.ev.emit(v); }
   begin() {} end() {}
   onChange(fn) { return this.ev.on(fn); }
 }
@@ -62,11 +66,12 @@ class JuceParam {
     return toNorm(this.spec, this.getValue());
   }
   setNorm(n) {
-    if (this.spec.type === 'float') this.state.setNormalisedValue(clamp01(n));
+    if (this.spec.type === 'float') { editEv.emit(this.spec.id); this.state.setNormalisedValue(clamp01(n)); }
     else this.setValue(fromNorm(this.spec, n));
   }
   setValue(v) {
     const s = this.state;
+    editEv.emit(this.spec.id);
     if (this.spec.type === 'bool') s.setValue(!!v);
     else if (this.spec.type === 'choice') s.setChoiceIndex(v);
     else s.setNormalisedValue(toNorm(this.spec, v));
@@ -85,7 +90,7 @@ class JuceParam {
 // bridge.param(id) returns this wrapper for them, so every control and display follows the selected
 // layer without knowing about it. The layer's values are saved in the instrument.
 export const ENGINE_IDS = ['play_mode', 'stretch_mode', 'time_speed', 'formant', 'tune', 'fine', 'loop_xfade',
-  'grn_pos', 'grn_size', 'grn_density', 'grn_spray', 'grn_pitchrnd', 'grn_freeze'];
+  'grn_pos', 'grn_size', 'grn_density', 'grn_spray', 'grn_pitchrnd', 'grn_freeze', 'tempo_sync'];
 const ADSR = ['attack', 'decay', 'sustain', 'release'], LFO = ['shape', 'rate', 'depth', 'phase', 'fade'];
 export const LAYER_GROUPS = {
   engine: ENGINE_IDS,
@@ -135,10 +140,23 @@ export async function createBridge() {
 
   // Per-layer engine settings: the scope says which layer is selected and saves its edits
   let scopeLayer = () => null;
-  let saveTimer = 0;
+  // Edits that wait a moment for the next one before they are written. flushEdits() writes them now
+  const waiting = new Map();
+  const delayed = (fn, ms) => () => {
+    editEv.emit('');
+    clearTimeout(waiting.get(fn));
+    waiting.set(fn, setTimeout(() => { waiting.delete(fn); fn(); }, ms));
+  };
+  async function flushEdits() {
+    const now = [...waiting];
+    waiting.clear();
+    for (const [fn, timer] of now) { clearTimeout(timer); await fn(); }
+    await lastWrite;
+  }
+  let lastWrite = null;
   const scope = {
     layer: () => scopeLayer(),
-    changed: () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => api.setInstrument(JSON.parse(JSON.stringify(instrument))), 120); }
+    changed: delayed(() => api.setInstrument(JSON.parse(JSON.stringify(instrument))), 120)
   };
   const scoped = new Map();
   for (const [group, ids] of Object.entries(LAYER_GROUPS))
@@ -147,7 +165,7 @@ export async function createBridge() {
   const layersEv = new Emitter();
   const recStateEv = new Emitter();
   const recTakeEv = new Emitter();
-  let mockRec = null;
+  let mockRec = null, mockResample = false, resampled = 0;
   const meterEv = new Emitter();
   const presetEv = new Emitter();
   let instrument = null;   // { version, velocityCurve, layers: [...] }
@@ -190,7 +208,8 @@ export async function createBridge() {
       for (const [note, { start, vel }] of mockHeld)
         for (const l of instrument?.layers || [])
           if (note >= l.lo && note <= l.hi && vel >= l.vlo && vel <= l.vhi) playheads.push([l.id, 0, Math.min(1, (now - start) / 4800)]);
-      meterEv.emit({ l: 0.55 + 0.1 * Math.sin(t), r: 0.5 + 0.1 * Math.cos(t * 1.3), voices: 6, cpu: 4.1, playheads });
+      if (mockResample) resampled += 0.08;
+      meterEv.emit({ memory: 212.4, gaps: 0, resampling: mockResample ? resampled : -1, l: 0.55 + 0.1 * Math.sin(t), r: 0.5 + 0.1 * Math.cos(t * 1.3), voices: 6, cpu: 4.1, playheads });
     }, 80);
   }
 
@@ -241,8 +260,39 @@ export async function createBridge() {
       return { ok: true, message: name === 'Init' ? 'Clean Init sound: no effects, no layers' : `New instrument “${name}”`, instrument: JSON.stringify(instrument) };
     }
   };
+  // ---------- preview-mode sample tools: the same edits to the instrument, without looking at audio ----------
+  const mockSettings = { mpe: false, mpeRange: 48, bendRange: 2, memoryMB: 1024, tuningName: 'Standard', followsMts: false, mtsConnected: false, scales: ['Just', 'Pythagorean'] };
+  const mockCompare = { b: false, other: null };
+  function mockSample(id, variation, edit) {
+    const inst = JSON.parse(JSON.stringify(instrument)), l = inst.layers.find((x) => x.id === id);
+    if (!l) return { ok: false, message: 'Select a layer first' };
+    let s = l.samples[variation || 0];
+    if (typeof s !== 'object') s = l.samples[variation || 0] = { file: s, start: 0, end: 1, loopStart: 0.3, loopEnd: 0.8 };
+    const message = edit(s);
+    instrument = inst;
+    layersEv.emit(instrument);
+    return { ok: true, message };
+  }
   async function mockCommand(name, ...args) {
     switch (name) {
+      case 'getSettings': return { ...mockSettings };
+      case 'setSettings': Object.assign(mockSettings, JSON.parse(args[0])); return { ok: true };
+      case 'tuning':
+        if (args[0] === 'mts') mockSettings.followsMts = !!args[1]; else mockSettings.tuningName = args[0] === 'standard' ? 'Standard' : args[0];
+        return { ok: true, message: args[0] === 'mts' ? '' : 'Tuning: ' + mockSettings.tuningName };
+      case 'slice': return mockSample(args[0], args[1], (s) => {
+        const n = args[2] === 'equal' ? args[3] : args[2] === 'transients' ? Math.round(4 + args[3] / 8) : 0, w = (i) => (args[2] === 'transients' && i ? 0.25 * Math.sin(i * 2.4) : 0);
+        s.slices = Array.from({ length: n }, (_, i) => Math.round((s.start + (i + w(i)) * (s.end - s.start) / n) * 1e6) / 1e6);
+        delete s.warp;
+        return n ? `${n} slices` : '16 equal slices';
+      });
+      case 'findLoop': return mockSample(args[0], args[1], (s) => { s.loopStart = 0.412; s.loopEnd = 0.866; return 'Loop of 2.18 s, 98 % match'; });
+      case 'tempo': return mockSample(args[0], args[1], (s) => {
+        if (args[2] === 'set') s.bpm = args[3]; else if (args[2] === 'guess' || !s.bpm) s.bpm = 100;
+        if (args[2] === 'warp') s.warp = [[0, 0], [1, 8]]; else delete s.warp;
+        return s.bpm + ' BPM, 8.0 beats';
+      });
+      case 'resample': mockResample = !mockResample; resampled = 0; return { ok: true, message: mockResample ? 'Recording what you play. Press again to stop.' : 'Preview: nothing was recorded' };
       case 'presetList': return mockPresets.list();
       case 'presetCurrent': return mockPresets.current;
       case 'presetLoad': return mockPresets.load(args[0]);
@@ -251,6 +301,24 @@ export async function createBridge() {
       case 'presetNext': return mockPresets.step(1);
       case 'presetInit': return mockPresets.init();
       case 'presetNew': return mockPresets.init(String(args[0] || '').trim() || 'New Instrument', args[1]);
+      case 'presetShow': mockPresets.setCurrent({ name: args[0], category: args[1], path: args[2] }); return { ok: true };
+      case 'compare': {
+        const copy = () => JSON.stringify({ params: [...params].map(([id, p]) => [id, p.getValue()]), instrument, preset: mockPresets.current });
+        if (args[0] === 'copy') { mockCompare.other = copy(); return { b: mockCompare.b, message: mockCompare.b ? 'Copied B to A' : 'Copied A to B' }; }
+        if (args[0] === 'toggle') {
+          const next = mockCompare.other;
+          mockCompare.other = copy();
+          mockCompare.b = !mockCompare.b;
+          if (next) {
+            const s = JSON.parse(next);
+            s.params.forEach(([id, v]) => params.get(id).setValue(v));
+            instrument = s.instrument;
+            layersEv.emit(instrument);
+            mockPresets.setCurrent(s.preset);
+          }
+        }
+        return { b: mockCompare.b };
+      }
       case 'peaks': return { ok: false, meta: 'Preview: no audio files' };
       case 'about': return { version: '0.1.0', format: 'Browser preview' };
       default: return { ok: false, reason: 'preview' };
@@ -274,7 +342,10 @@ export async function createBridge() {
     loadInstrument,
     getInstrument: () => instrument,
     // Replace the whole instrument (layers + global settings). Cheap enough for a few hundred layers.
-    async setInstrument(next) {
+    setInstrument(next) { return (lastWrite = this.write(next)); },
+    delayed,
+    flushEdits,
+    async write(next) {
       instrument = next;
       if (inPlugin) {
         writesInFlight++;
@@ -289,6 +360,7 @@ export async function createBridge() {
       layersEv.emit(instrument);
     },
     onInstrument: (fn) => layersEv.on(fn),
+    onEdit: (fn) => editEv.on(fn),
     onMeters: (fn) => meterEv.on(fn),
     onPreset: (fn) => presetEv.on(fn),
     async noteOn(note, vel) { if (inPlugin) await native('noteOn')(note, vel); else mockHeld.set(note, { start: performance.now(), vel }); },
@@ -304,6 +376,7 @@ export async function createBridge() {
     // Things the C++ side does: presets, file dialogs, sample analysis, instrument edits.
     // Returns { ok, message? } (or data). In the preview, presets are mocked; the rest says 'preview'.
     async command(name, ...args) {
+      if (['presetLoad', 'presetPrev', 'presetNext', 'presetInit', 'presetNew'].includes(name)) editEv.emit('*');
       if (!inPlugin) return mockCommand(name, ...args);
       return native('command')(name, ...args);
     },

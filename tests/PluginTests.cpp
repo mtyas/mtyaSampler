@@ -2,6 +2,7 @@
 // Build and run: cmake --build <build dir> --target mtyaPluginTests, then run the executable.
 
 #include "../Source/PluginProcessor.h"
+#include "../Source/SampleTools.h"
 #include <iostream>
 
 namespace
@@ -177,6 +178,102 @@ int main()
         const auto planned = juce::JSON::parse (p.getInstrumentJson());
         check (planned["layers"].size() == 1 && (int) planned["layers"][0]["id"] == 7 && p.presets.name == "Session",
                "a new instrument can start with the session's planned layers already in it");
+    }
+
+    std::cout << "Settings, kits, resampling, export" << std::endl;
+    {
+        auto s = p.getSettings();
+        check (! (bool) s["mpe"] && juce::exactlyEqual ((double) s["bendRange"], 2.0) && (int) s["memoryMB"] == 1024, "settings start at MPE off, 2 semitones, 1 GB");
+        s.getDynamicObject()->setProperty ("mpe", true);
+        s.getDynamicObject()->setProperty ("bendRange", 12);
+        s.getDynamicObject()->setProperty ("memoryMB", 300);
+        p.setSettings (s);
+        p.engine.tuning.setScale (NoteTuning::toScale (NoteTuning::getBuiltIns()[0]), "My scale");
+        juce::MemoryBlock saved;
+        p.getStateInformation (saved);
+        p.setSettings ({});
+        check (! p.engine.mpeEnabled && p.engine.tuning.getName() != "My scale", "clearing them gives the defaults");
+        p.setStateInformation (saved.getData(), (int) saved.getSize());
+        const auto back = p.getSettings();
+        check ((bool) back["mpe"] && juce::exactlyEqual ((double) back["bendRange"], 12.0) && (int) back["memoryMB"] == 300 && p.engine.tuning.getName() == "My scale",
+               "a project brings them back, tuning included");
+
+        // A project from before there were settings
+        p.getStateInformation (saved);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (saved.getData(), (int) saved.getSize());
+        if (xml != nullptr)
+        {
+            xml->removeAttribute ("settings");
+            juce::MemoryBlock old;
+            juce::AudioProcessor::copyXmlToBinary (*xml, old);
+            p.setStateInformation (old.getData(), (int) old.getSize());
+        }
+        check (xml != nullptr && ! p.engine.mpeEnabled && juce::exactlyEqual (p.engine.bendRange.load(), 2.0f), "an older project gets the defaults");
+
+        // Resampling: what comes out of the main output, from the first sound on
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("mtyaResample", "");
+        p.presets.init();
+        juce::WavAudioFormat wav;
+        const auto tone = dir.getChildFile ("tone.wav");
+        dir.createDirectory();
+        {
+            juce::AudioBuffer<float> b (1, 48000 * 4);
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                b.setSample (0, i, 0.5f * std::sin (0.05f * (float) i));
+            std::unique_ptr<juce::OutputStream> out (tone.createOutputStream().release());
+            auto w = wav.createWriterFor (out, juce::AudioFormatWriterOptions{}.withSampleRate (48000).withNumChannels (1).withBitsPerSample (24));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        auto one = juce::JSON::parse (R"({"version":1,"modRoutes":[],"layers":[{"id":1,"name":"T","root":60}]})");
+        juce::Array<juce::var> samples { tone.getFullPathName() };
+        one["layers"][0].getDynamicObject()->setProperty ("samples", samples);
+
+        // Offline (an export), the first block already has the new instrument: no waiting by the test
+        p.setNonRealtime (true);
+        p.setInstrumentJson (juce::JSON::toString (one), false);
+        check (play (p, buffer, 0.1) > 0.1f, "an export waits for the samples to load");
+        p.setNonRealtime (false);
+        play (p, buffer, 0.05, false);
+        {
+            juce::MidiBuffer off;
+            off.addEvent (juce::MidiMessage::allSoundOff (1), 0);
+            buffer.clear();
+            p.processBlock (buffer, off);
+        }
+        play (p, buffer, 1.0, false);
+        const auto take = dir.getChildFile ("take.wav");
+        check (p.outputRecorder.start (take, 48000), "resampling starts");
+        play (p, buffer, 0.5, false);
+        play (p, buffer, 0.5);
+        const auto file = p.outputRecorder.stop();
+        const auto audio = SampleTools::read (file);
+        check (file == take && std::abs (audio.buffer.getNumSamples() - 24000) <= 256 && audio.buffer.getMagnitude (0, audio.buffer.getNumSamples()) > 0.1f,
+               "it records what is played, without the silence before (" + juce::String (audio.buffer.getNumSamples()) + " samples)");
+        check (p.outputRecorder.start (take, 48000) && p.outputRecorder.stop() == juce::File() && ! take.existsAsFile(), "and leaves no file when nothing was played");
+        dir.deleteRecursively();
+    }
+
+    {
+        std::cout << "A/B" << std::endl;
+        auto& cutoff = *p.apvts.getParameter ("flt_cutoff");
+        const auto demo = p.getInstrumentJson();
+        cutoff.setValueNotifyingHost (0.25f);
+        p.toggleCompare();
+        check (p.abCompare.isB() && std::abs (cutoff.getValue() - 0.25f) < 1.0e-3f, "B starts as a copy");
+        cutoff.setValueNotifyingHost (0.75f);
+        p.setInstrumentJson (R"({"version":1,"layers":[]})", false);
+        auto settings = p.getSettings();
+        settings.getDynamicObject()->setProperty ("bendRange", 7);
+        p.setSettings (settings);
+        p.toggleCompare();
+        check (! p.abCompare.isB() && std::abs (cutoff.getValue() - 0.25f) < 1.0e-3f && p.getInstrumentJson() == demo, "A comes back with its layers");
+        check ((int) p.getSettings()["bendRange"] == 7, "the settings are not part of it");
+        p.toggleCompare();
+        check (std::abs (cutoff.getValue() - 0.75f) < 1.0e-3f && p.getInstrumentJson().length() < 60, "and so does B");
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        p.setStateInformation (state.getData(), (int) state.getSize());
+        check (! p.abCompare.isB(), "a project opens on A");
     }
 
     p.releaseResources();

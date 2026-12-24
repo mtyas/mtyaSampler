@@ -26,6 +26,8 @@ mtyaSampler is a sampler with three pages: **Main** (play and shape the sound), 
 - **Knobs:** drag up or down. Hold **Shift** for fine moves, use the mouse wheel, or double-click to reset. With a knob selected, the arrow keys, Home and End also work.
 - **Sliders and bars:** click or drag.
 - **Every knob can be automated** from your DAW, and undo works through the host.
+- **Undo and redo** (the arrows in the header, or Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z) take back anything you change in the window: knobs, layers, sample points, modulation, the effects order, or a preset you loaded. One drag is one step. Automation from your DAW is not recorded. The steps last while the window is open.
+- **A B** keeps two versions of the sound to compare: click to switch, right-click to copy the one you hear to the other. B starts as a copy of A. Undo starts afresh after a switch, and only the version you hear is saved with the project.
 - The window can be resized from its corner and remembers its size. The whole UI scales with it.
 - The header shows the preset, the voices playing (out of 96), CPU use, the **Master** volume and the output meter.
 
@@ -77,13 +79,22 @@ Choose how samples play with the switch at the top right:
 | **One-shot** | Plays Start → End once. Releasing the key fades it out with the amp envelope. |
 | **Loop** | Plays into the loop and repeats Loop In → Loop Out, crossfading at the seam (X-Fade) so it doesn't click. |
 | **Ping-pong** | Bounces back and forth between the loop points. |
-| **Slice** | Splits Start → End into 16 slices. The root key plays slice 1, the next key up slice 2, and so on, each at its original pitch. |
+| **Slice** | Plays one slice per key. The root key plays slice 1, the next key up slice 2, and so on, each at its original pitch. There are 16 equal slices until you make your own (see **Slices**). |
 | **Granular** | Plays the sample as a cloud of short grains (see below). |
 
 The buttons next to the knobs:
 
 - **Snap 0×** moves the selected sample's start, end and loop points to the nearest zero crossings, so they don't click.
 - **Normalize** turns the selected layer's level up until its loudest sample peaks at 0 dB. Your files aren't changed.
+- **Find loop** listens for the two points between which the sound repeats most smoothly, and moves the loop there. It says how good the match is; for a sound that keeps changing, add some **X-Fade** too.
+- **Slices** cuts the sample up:
+  - **Find hits** puts a slice at every drum hit or note. **Sensitivity** decides how soft a hit may be.
+  - **Equal** makes any number of equal slices (2–128), and **Reset** goes back to 16.
+  - In Slice mode you can drag the dashed lines, and double-click to add or remove one.
+  - **Drag MIDI** (into your DAW's track) or **Save MIDI** (to `Documents/mtyaSampler/MIDI`) gives you a clip with one note per slice that plays the recording in its original rhythm, ready to rearrange.
+- **Tempo** tells mtyaSampler how fast the recording is, so that **Sync** (next to Own settings) can play it at your project's tempo. **Detect** works it out from the length between S and E, which should be a whole number of beats. **Warp to grid** moves every slice to the nearest 16th note, by the amount set with **Strength**, to tighten a loose recording. Use the **Stretch** or **Formant** engine to change the tempo without changing the pitch; with Resample, Sync changes both.
+
+![Slices](screenshots/slices.png)
 
 ### Granular
 
@@ -230,7 +241,7 @@ Here's what each one controls at first:
 - Click the keys, or use your computer keyboard: **A W S E D F T G Y H U J K** play one octave.
 - Playing a key selects the layer it plays (at velocity 100), so the sample editor shows that sample. If the selected layer already covers the key, it stays selected.
 - **Oct − / Oct +** shift the range.
-- On the left are the pitch wheel (±2 semitones) and the mod wheel.
+- On the left are the pitch wheel (±2 semitones, or what you choose in Settings) and the mod wheel.
 - The bar above the keys shows the selected layer's key range (amber) and root key (cyan).
 - A sustain pedal (CC 64) on your MIDI keyboard holds notes.
 
@@ -247,6 +258,18 @@ The preset name is in the middle of the header:
 
 A preset contains every knob, every layer, the modulation routing and the FX order. Presets are files in `Documents/mtyaSampler/Presets/<Category>/`, so you can back them up or share them.
 
+## Settings
+
+The button to the right of **Save** opens the settings of this copy of the plugin. They're saved with your project, not with presets.
+
+![Settings](screenshots/settings.png)
+
+- **Interpolation:** how notes between the samples' own pitches are calculated. **High** keeps bright samples clean when they're transposed. **Fast** uses less CPU. It can be automated.
+- **Pitch bend range**, in semitones.
+- **MPE keyboard:** for a Seaboard, LinnStrument, Osmose and the like. Each note bends by itself, and its pressure and slide are the modulation sources **Note pressure** and **Note slide**. Polyphonic aftertouch from an ordinary keyboard works as Note pressure without MPE.
+- **Tuning:** a few historic and equal scales, or your own Scala files (`.scl` for the scale, `.kbm` for the keyboard map). **Follow MTS-ESP** uses the tuning of an MTS-ESP master plugin in your project when there is one.
+- **Memory for long samples:** short samples are always kept in memory. Samples longer than about two seconds start from memory and are read from disk while they play, so libraries can be larger than your computer's memory; up to this limit they stay in memory once read. If you hear dropouts, the line below says whether the disk is too slow; a higher limit helps.
+
 ## Layers page
 
 ![Layers page](screenshots/layers.png)
@@ -255,6 +278,7 @@ An instrument is made of **layers**. Each layer is one or more samples that play
 
 - **Key / Velocity Map:** each box is a layer, with keys across and velocity up. Click a box to select it, drag it to move it, drag its edges to resize it, or nudge it with the arrow keys. **Double-click** a box to open its sample in the editor on the Main page (this works on table rows and round-robin slots too). The group buttons above show one group at a time.
   - **Fill gaps** stretches neighbouring zones so no keys are left silent.
+  - **Mixer** has a channel for each layer **group**: volume, pan, output, mute and solo. Useful for the mic positions of a multi-mic instrument. It's saved with the instrument.
   - **Auto-map by name** reads the note and dynamic from the sample names and lays the zones out for you.
 - **All Layers:** a table of every layer, with mute and solo. **Import folder…**, **Add**, **Duplicate** and **Delete** are above it.
 - **Round Robin:** the selected layer's variations. **Audition next** plays the next one.
@@ -271,6 +295,18 @@ The **inspector** on the right edits the selected layer:
 | **Articulation & Output** | **Keyswitch**: the layer only plays after you press that key. Key notes make no sound, and the lowest keyswitch is active at first. **Articulation** name, **Output** (Main or Bus 2–4), **Volume**, **Pan**. |
 
 ## Bringing in samples
+
+- **Import instrument…** (Layers page) opens instruments made for other samplers as layers:
+
+  | File | What comes along |
+  |---|---|
+  | **SFZ** (`.sfz`) | Keys, velocities and their crossfades, round robins, keyswitches, release/first/legato triggers, choke groups, tuning, level, pan, loops, the amp envelope, the filter. |
+  | **DecentSampler** (`.dspreset`, `.dslibrary`) | The same, without the preset's own effects, modulators and interface. |
+  | **SoundFont 2** (`.sf2`) | Keys, velocities, tuning, loops, amp envelope, filter. Its samples are saved as WAV files. |
+
+  A file with several sounds asks which one you want. The message at the end says what was missing or not supported. Unpacked samples go to `Documents/mtyaSampler/Samples/Imported`; an SFZ or `.dspreset` keeps using its own sample files, so leave them where they are.
+- **Export kit…** saves the current sound with copies of all its samples in one `.mtyakit` file, to share or archive. **Import instrument…** opens it again on any computer.
+- **Rec output** (Main page, under the layer list) records what mtyaSampler plays, effects included, from the first sound until you press it again. The recording becomes a new layer that plays solo, with its root on C3: switch the others back on with its **S** button. Files go to `Documents/mtyaSampler/Samples/Resampled`.
 
 - **Import folder…** (Layers page): pick a folder, and every audio file in it (WAV, AIFF, FLAC, OGG or MP3) becomes layers, mapped by name, with start and end points found automatically (for folders of up to 300 files; use **Auto S/E → Every sample** for bigger ones).
 - **Drag and drop:** drop audio files anywhere on the window. They're copied to `Documents/mtyaSampler/Samples/Dropped` and mapped the same way.
@@ -348,6 +384,8 @@ mtyaSampler has a stereo main output plus **Bus 2, Bus 3 and Bus 4**.
 - Layers on Bus 2–4 skip the FX chain and Master volume.
 - If a bus is switched off, its layers play on Main.
 
+When your DAW exports, mtyaSampler waits for every sample it needs, so an export never has missing notes.
+
 ## Where files go
 
 Everything lives in your **Documents/mtyaSampler** folder:
@@ -356,7 +394,8 @@ Everything lives in your **Documents/mtyaSampler** folder:
 |---|---|
 | `Presets/<Category>/` | your presets (`.mtyapreset`) |
 | `Recordings/<Session>/` | takes from the Create page |
-| `Samples/` | samples you keep for mtyaSampler; `Samples/Dropped/` holds dropped files |
+| `Samples/` | samples you keep for mtyaSampler; `Samples/Dropped/` holds dropped files, `Samples/Imported/` unpacked instruments, `Samples/Resampled/` recordings of the output |
+| `MIDI/` | saved slice clips |
 | `VoicePack/` | spoken prompts (Windows, optional) |
 
 ## Tips and troubleshooting

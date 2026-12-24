@@ -102,6 +102,9 @@
     { "id": "macro1", "name": "Macro 1 (Texture)", "label": "Texture", "type": "float", "min": 0, "max": 100, "default": 48, "unit": "%", "group": "Macros" },
     { "id": "macro2", "name": "Macro 2 (Motion)", "label": "Motion", "type": "float", "min": 0, "max": 100, "default": 62, "unit": "%", "group": "Macros" },
     { "id": "macro3", "name": "Macro 3 (Space)", "label": "Space", "type": "float", "min": 0, "max": 100, "default": 70, "unit": "%", "group": "Macros" },
-    { "id": "macro4", "name": "Macro 4 (Grit)", "label": "Grit", "type": "float", "min": 0, "max": 100, "default": 22, "unit": "%", "group": "Macros" }
+    { "id": "macro4", "name": "Macro 4 (Grit)", "label": "Grit", "type": "float", "min": 0, "max": 100, "default": 22, "unit": "%", "group": "Macros" },
+
+    { "id": "tempo_sync", "name": "Tempo Sync", "label": "Sync", "type": "bool", "default": false, "group": "Sample" },
+    { "id": "quality", "name": "Playback Quality", "label": "Quality", "type": "choice", "choices": ["Fast", "High"], "default": 1, "group": "Sample" }
   ]
 }
