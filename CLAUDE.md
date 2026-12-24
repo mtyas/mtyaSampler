@@ -9,16 +9,20 @@ A VST3 + CLAP **sampler instrument** with sound-design features and a serious mu
 - **UI: done.** `ui/` has three pages (Main, Layers, Create), and every control is bound to a parameter. It runs in a browser in preview mode (`cd ui && py -m http.server 8765`).
   - `js/modmatrix.js`: target popovers on the Env/LFO tags and under each macro, plus the full matrix dialog.
   - `js/fxchain.js`: FX slots (drag to reorder, pencil = settings popover).
+  - `js/tools.js`: find loop, slices, tempo, group mixer, settings, import/export, Rec output.
   - `js/presets.js`: preset header, browser and Save dialog. `js/overlay.js`: shared popover/modal helpers.
 - **C++: builds on macOS** (VST3, CLAP, Standalone; `cmake --preset mac`). **Not yet built on Windows.** The first Windows job is to build it, load it in a DAW, and fix whatever the Windows build turns up.
 - **Sampler engine (roadmap 2–3): done, not yet tried in a DAW.**
-  - `Source/InstrumentMap.*`: instrument JSON → immutable zone map; `SampleCache` loads files into RAM and finds bare file names.
+  - `Source/InstrumentMap.*`: instrument JSON → immutable zone map; `SampleCache` loads files and finds bare file names.
+  - `Source/SampleData.h`, `Source/SampleStreamer.*`: long files in pages from disk (how it works: `docs/ui-spec.md`). `Source/Interpolator.h`: windowed-sinc reading.
+  - `Source/InstrumentImport.*`: SFZ, DecentSampler, SF2 and `.mtyakit` files.
+  - `Source/MpeInput.h`, `Source/NoteTuning.h`: per-note expression, Scala and MTS-ESP tuning (shared with mtyas's other plugins).
   - `Source/SampleLoader.*`: background thread that builds maps and deletes old ones.
   - `Source/SamplerEngine.*`: voices, round robin, trigger modes, voice modes, keyswitches, the five playback modes, Env 1–3, the 4 LFOs and the modulation matrix; Bus 2–4 outputs.
   - `Source/VoiceFilter.h`: the analogue-style filters (nonlinear ladder, saturating SVF and comb, 2× oversampled).
   - `Source/FxChain.*`: the six effects (saturate, bitcrush, chorus, delay, reverb, tape) in the instrument's order.
   - `Source/PresetManager.*`, `Source/SampleTools.*`: presets, and the sample commands (import, auto-map, fill gaps, detect root, peaks…).
-  - `tests/EngineTests.cpp` (`mtyaEngineTests`, 81 checks) and `tests/PluginTests.cpp` (`mtyaPluginTests`: the real processor with buses and saved state). Run both after engine changes.
+  - `tests/EngineTests.cpp` (`mtyaEngineTests`, 107 checks), `tests/LibraryTests.cpp` (`mtyaLibraryTests`: streaming, imports, slices, loops, tempo, MPE, tuning, mixer; an argument such as `streaming` runs one part) and `tests/PluginTests.cpp` (`mtyaPluginTests`: the real processor with buses and saved state). Run all three after engine changes.
   - How each layer field and playback mode behaves is written down in `docs/ui-spec.md` (Instrument JSON).
 - **Create page (sample-recording assistant): done.**
   - UI: `ui/js/create.js` and `ui/js/plan.js`, with a browser preview engine in `ui/js/mock-recorder.js`.
@@ -84,7 +88,7 @@ A VST3 + CLAP **sampler instrument** with sound-design features and a serious mu
    - Check that the knobs move with host automation and that undo works.
    - Check that the state is saved and restored.
    - Check that the on-screen keyboard plays the placeholder voice.
-2. **Sample engine (core): done** (see Current state). Left over: disk streaming for very large libraries.
+2. **Sample engine (core): done**, including disk streaming (see Current state).
 
    Original brief:
    - Load the files named in each layer's `samples` with `AudioFormatManager`. Keep them in RAM first; disk streaming can come later.
@@ -93,8 +97,8 @@ A VST3 + CLAP **sampler instrument** with sound-design features and a serious mu
    - Trigger modes: attack, release (uses `releaseVolume` and `releaseDecay`), legato, first.
    - Voices: polyphony per layer, choke groups, steal modes, poly/mono/legato voice modes, glide, keyswitch/articulation filtering.
    - Pitch from `root` and `keyTrack`, plus the `tune` and `fine` parameters. Volume, pan and output bus per layer (multi-out comes later).
-3. **Playback modes: done.** (`play_mode`): one-shot, loop (with `loop_xfade`), ping-pong, slice (16 slices between start and end), and granular (the `grn_*` parameters; Freeze holds the position).
-4. **Sound design: done**, with a modulation matrix; ranges in `docs/ui-spec.md`. Left over: better interpolation than Hermite (it leaves images around −60 dB when transposing bright samples).
+3. **Playback modes: done.** (`play_mode`): one-shot, loop (with `loop_xfade`), ping-pong, slice (the sample's own slices, or 16 equal ones), and granular (the `grn_*` parameters; Freeze holds the position).
+4. **Sound design: done**, with a modulation matrix; ranges in `docs/ui-spec.md`.
 
    Original brief:
    - Filter types (`flt_type`): LP24, LP12, BP, HP, Comb. `juce::dsp::StateVariableTPTFilter` or `LadderFilter` cover LP/BP/HP; the comb is custom.

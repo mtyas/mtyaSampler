@@ -62,6 +62,12 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then RUN="xvfb-run -a"; fi
           $RUN build/mtyaEngineTests_artefacts/Release/mtyaEngineTests
 
+      - name: Library tests
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then RUN="xvfb-run -a"; fi
+          $RUN build/mtyaLibraryTests_artefacts/Release/mtyaLibraryTests
+
       - name: Plugin tests
         shell: bash
         run: |

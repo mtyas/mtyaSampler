@@ -38,6 +38,22 @@ namespace SampleTools
     Layer::Region findRegion (const juce::AudioBuffer<float>&, double sampleRate, float thresholdDb = -40.0f);
     Layer::Region snapRegion (const juce::AudioBuffer<float>&, const Layer::Region&);
 
+    // Where new sounds begin (frames), for slicing. `sensitivity` 0-1: higher finds softer ones too.
+    std::vector<int> findTransients (const juce::AudioBuffer<float>&, double sampleRate, const Layer::Region&, float sensitivity);
+
+    // The two points inside the region between which the sound repeats most smoothly. `match` is how alike the
+    // sound is around them, 0-1.
+    struct Loop { int start = 0, end = 0; float match = 0; };
+    Loop findLoop (const juce::AudioBuffer<float>&, double sampleRate, const Layer::Region&);
+
+    // The tempo of a trimmed loop: the one that makes the region a round number of beats, between 80 and 160 BPM
+    double guessTempo (double regionSeconds);
+    // Warp markers [[place, beat], ...] that put each slice on (strength 1) or towards the nearest 16th note
+    juce::var warpToGrid (const Layer::Region&, double totalSeconds, double bpm, float strength);
+
+    // The slices as a MIDI clip that plays the recording as it was: one note per slice, from `root` up
+    bool writeSliceMidi (const juce::File&, const Layer::Region&, double totalSeconds, double bpm, int root);
+
     // A layer's "samples" entry is a file name or { file, start, end, loopStart, loopEnd }
     juce::String fileOf (const juce::var& entry);
     Layer::Region regionOf (const juce::var& entry);

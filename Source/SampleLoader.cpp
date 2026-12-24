@@ -2,12 +2,14 @@
 
 SampleLoader::SampleLoader (SamplerEngine& e) : juce::Thread ("mtyaSampler loader"), engine (e)
 {
-    startThread (juce::Thread::Priority::low);
+    engine.setStreamer (&streamer);
+    startThread();   // not low: on a busy machine a project would stay silent for seconds
 }
 
 SampleLoader::~SampleLoader()
 {
     stopThread (4000);
+    engine.setStreamer (nullptr);
 }
 
 void SampleLoader::load (const juce::String& instrumentJson)
@@ -21,6 +23,12 @@ void SampleLoader::load (const juce::String& instrumentJson)
     notify();
 }
 
+void SampleLoader::waitUntilReady()
+{
+    for (int tries = 0; tries < 30000 && busy.load(); ++tries)
+        juce::Thread::sleep (2);   // at most a minute
+}
+
 juce::var SampleLoader::rrPositions() const
 {
     auto* o = new juce::DynamicObject();
@@ -32,6 +40,7 @@ juce::var SampleLoader::rrPositions() const
 
 void SampleLoader::run()
 {
+    int rounds = 0;
     while (! threadShouldExit())
     {
         wait (50);
@@ -66,7 +75,7 @@ void SampleLoader::run()
             busy = hasPending;
         }
 
-        if (freed || build)
+        if (freed || build || ++rounds % 20 == 0)
             cache.prune();
     }
 }

@@ -7,7 +7,6 @@ namespace
     constexpr double killSeconds = 0.005;    // fade used when a voice is stolen or choked
     constexpr double endFadeSeconds = 0.003; // fade at the end of a one-shot or slice
     constexpr double idleResetSeconds = 2.0; // "2 s idle" round-robin reset
-    constexpr float bendRangeSemis = 2.0f;
 
     // What 100 % of each voice target means
     constexpr float pitchRangeSemis = 24.0f, cutoffRangeOctaves = 6.0f, driveRangeDb = 24.0f;
@@ -57,12 +56,15 @@ SamplerEngine::ParamList SamplerEngine::makeParamList (const juce::var& spec, co
 SamplerEngine::SamplerEngine (ParamList p) : params (std::move (p))
 {
     rrLast.fill (-1);
+    scratch.assign (2 * scratchFrames, 0.0f);
+    Interpolator::get();   // makes its tables now, not on the audio thread
     for (const auto& r : params)
         ids.add (r.id);
     paramOffset.assign (params.size(), 0.0f);
 
     auto i = [this] (const juce::String& id) { return ids.indexOf (id); };
     ix.playMode = i ("play_mode");     ix.loopXfade = i ("loop_xfade");
+    ix.tempoSync = i ("tempo_sync");   ix.quality = i ("quality");
     ix.stretchMode = i ("stretch_mode"); ix.timeSpeed = i ("time_speed"); ix.formant = i ("formant");
     ix.tune = i ("tune");              ix.fine = i ("fine");
     ix.grnPos = i ("grn_pos");         ix.grnSize = i ("grn_size");      ix.grnDensity = i ("grn_density");
@@ -105,6 +107,8 @@ void SamplerEngine::prepare (double newSampleRate)
     keyOrder.fill (0);
     sustainedKey.fill (false);
     sustainPedal = false;
+    polyPressure.fill (0.0f);
+    mpe.reset();
 }
 
 // =====================================================================================
@@ -211,6 +215,8 @@ void SamplerEngine::readBlockParams()
         }
         source[Mod::velocity] = (float) newest->velocity / 127.0f;
         source[Mod::key] = (float) (newest->note - 60) / 60.0f;
+        source[Mod::notePressure] = newest->pressure;
+        source[Mod::noteSlide] = newest->slide;
     }
 
     std::fill (paramOffset.begin(), paramOffset.end(), 0.0f);
@@ -240,6 +246,8 @@ void SamplerEngine::readBlockParams()
     e.grnSpray    = get (ix.grnSpray, 0) * 0.01f;
     e.grnPitchRnd = get (ix.grnPitchRnd, 0);
     e.grnFreeze   = get (ix.grnFreeze, 0) >= 0.5f;
+    e.tempoSync   = get (ix.tempoSync, 0) >= 0.5f;
+    highQuality   = get (ix.quality, 1) >= 0.5f;
     auto adsr = [&get] (const int (&knob)[4]) -> juce::ADSR::Parameters
     {
         return { get (knob[0], 0.005f), get (knob[1], 0.1f), get (knob[2], 100) * 0.01f, get (knob[3], 0.1f) };
@@ -267,8 +275,12 @@ void SamplerEngine::readBlockParams()
 // =====================================================================================
 void SamplerEngine::process (juce::AudioBuffer<float>& main, juce::AudioBuffer<float>* const* aux, const juce::MidiBuffer& midi, bool transportPlaying)
 {
+    if (streamer != nullptr)
+        streamer->begin();   // pages stay where they are until end()
     pickUpNewMap();
     readBlockParams();
+    tuning.update();
+    mpe.configure (mpeEnabled.load (std::memory_order_relaxed), mpeBendRange.load (std::memory_order_relaxed), bendRange.load (std::memory_order_relaxed));
 
     const int numSamples = main.getNumSamples();
     outputs[0] = &main;
@@ -346,13 +358,20 @@ void SamplerEngine::process (juce::AudioBuffer<float>& main, juce::AudioBuffer<f
     for (int k = 0; k < n; ++k)
     {
         const auto& v = *list[k];
-        const auto len = (double) juce::jmax (1, v.sample->audio.getNumSamples());
+        const auto len = (double) juce::jmax (1, v.sample->length);
         const auto at = v.mode == PlayMode::granular ? v.grainHead : v.pos;
         phLayer[(size_t) k].store (v.layer->id, std::memory_order_relaxed);
         phVariation[(size_t) k].store (v.variation, std::memory_order_relaxed);
         phPosition[(size_t) k].store ((float) juce::jlimit (0.0, 1.0, at / len), std::memory_order_relaxed);
     }
     phCount.store (n, std::memory_order_release);
+    if (streamer != nullptr)
+    {
+        streamer->end();
+        if (missedReads)
+            streamer->underruns.fetch_add (1);   // blocks with a hole in them
+        missedReads = false;
+    }
 }
 
 void SamplerEngine::resetRoundRobin (Layer::RRReset which)
@@ -372,8 +391,10 @@ void SamplerEngine::resetRoundRobin (Layer::RRReset which)
 // =====================================================================================
 void SamplerEngine::handleMidi (const juce::MidiMessage& m)
 {
+    if (mpe.handle (m))
+        return;   // one note's bend, pressure or slide
     if (m.isNoteOn())
-        noteOn (m.getNoteNumber(), m.getVelocity());
+        noteOn (m.getNoteNumber(), m.getVelocity(), mpe.noteChannel (m));
     else if (m.isNoteOff())
         noteOff (m.getNoteNumber());
     else if (m.isSustainPedalOn())
@@ -390,8 +411,10 @@ void SamplerEngine::handleMidi (const juce::MidiMessage& m)
     }
     else if (m.isPitchWheel())
     {
-        pitchBendSemis = (float) (m.getPitchWheelValue() - 8192) / 8192.0f * bendRangeSemis;
+        pitchBendSemis = (float) (m.getPitchWheelValue() - 8192) / 8192.0f * bendRange.load (std::memory_order_relaxed);
     }
+    else if (m.isAftertouch())
+        polyPressure[(size_t) m.getNoteNumber()] = (float) m.getAfterTouchValue() / 127.0f;
     else if (m.isController() && m.getControllerNumber() == 1)
         modWheel = (float) m.getControllerValue() / 127.0f;   // takes effect from the next block
     else if (m.isChannelPressure())
@@ -427,16 +450,20 @@ bool SamplerEngine::layerIsPlayable (const InstrumentMap& m, const Layer& layer,
     return ks >= 0 && m.keyswitchArticulation[(size_t) ks] == layer.articulation;
 }
 
-void SamplerEngine::noteOn (int note, int rawVelocity)
+void SamplerEngine::noteOn (int note, int rawVelocity, int channel)
 {
     if (map == nullptr || note < 0 || note > 127)
         return;
+    polyPressure[(size_t) note] = 0.0f;
 
     if (map->isKeyswitch (note))
     {
         currentKeyswitch = note;
         return;
     }
+
+    if (tuning.isActive() && ! tuning.isNoteUsed (note))
+        return;   // a key the tuning leaves silent
 
     const int velocity = map->applyVelocityCurve (rawVelocity);
     bool othersHeld = false;
@@ -476,6 +503,7 @@ void SamplerEngine::noteOn (int note, int rawVelocity)
             if (held != nullptr && layer.voiceMode == Layer::VoiceMode::legato && held->map == map)
             {
                 retarget (*held, note, velocity);   // keep playing, just change pitch
+                held->channel = channel;
                 continue;
             }
             if (held != nullptr)
@@ -507,7 +535,7 @@ void SamplerEngine::noteOn (int note, int rawVelocity)
                 if (v.active && v.eventId != eventId && v.layer->choke == layer.choke)
                     kill (v);
 
-        startVoice (*map, layer, note, velocity, 1.0f, false, pickVariation (layer, picks.data()), eventId, glideFrom, hasGlide);
+        startVoice (*map, layer, note, velocity, 1.0f, false, pickVariation (layer, picks.data()), eventId, glideFrom, hasGlide, channel);
     }
 
     lastNote = note;
@@ -553,11 +581,12 @@ void SamplerEngine::releaseKey (int note)
                     const auto& layer = *v.layer;
                     const auto& layerMap = *v.map;
                     const auto from = v.semis;
+                    const int channel = v.channel;
                     kill (v);
                     std::array<int, maxRRGroups> picks;
                     picks.fill (-1);
                     startVoice (layerMap, layer, best, keyVelocity[(size_t) best], 1.0f, false,
-                                pickVariation (layer, picks.data()), ++eventCounter, from, layer.glideMs > 0);
+                                pickVariation (layer, picks.data()), ++eventCounter, from, layer.glideMs > 0, channel);
                 }
                 continue;
             }
@@ -583,7 +612,7 @@ void SamplerEngine::releaseKey (int note)
         if (layer.trigger != Layer::Trigger::release || ! layerIsPlayable (*map, layer, note, velocity))
             continue;
         const auto decay = layer.releaseDecayMs > 0 ? (float) std::exp (-heldMs / layer.releaseDecayMs) : 1.0f;
-        startVoice (*map, layer, note, velocity, layer.releaseGain * decay, true, pickVariation (layer, picks.data()), ++eventCounter, 0, false);
+        startVoice (*map, layer, note, velocity, layer.releaseGain * decay, true, pickVariation (layer, picks.data()), ++eventCounter, 0, false, 0);
     }
 }
 
@@ -667,7 +696,7 @@ void SamplerEngine::stealWithinLayer (const Layer& layer)
 
 SamplerEngine::Voice* SamplerEngine::startVoice (const InstrumentMap& srcMap, const Layer& layer, int note, int velocity,
                                                  float extraGain, bool isRelease, int variation, juce::uint32 eventId,
-                                                 float glideFrom, bool hasGlide)
+                                                 float glideFrom, bool hasGlide, int channel)
 {
     auto* vp = allocateVoice();
     auto& v = *vp;
@@ -684,6 +713,10 @@ SamplerEngine::Voice* SamplerEngine::startVoice (const InstrumentMap& srcMap, co
     v.order = ++voiceOrder;
     v.eventId = eventId;
     v.isRelease = isRelease;
+    v.channel = channel;
+    v.begun = false;
+    v.untilLookAhead = 0;
+    v.bank = nullptr;
     v.keyDown = ! isRelease;
     v.killing = false;
     v.killGain = 1.0f;
@@ -693,7 +726,8 @@ SamplerEngine::Voice* SamplerEngine::startVoice (const InstrumentMap& srcMap, co
     // Release samples always play through once; otherwise the Playback Mode applies.
     const auto& eng = engineOf (layer);
     v.mode = isRelease ? PlayMode::oneShot : (PlayMode) eng.playMode;
-    v.sliceIndex = ((note - layer.root) % 16 + 16) % 16;
+    const int numSlices = v.region->slices.empty() ? 16 : (int) v.region->slices.size();
+    v.sliceIndex = ((note - layer.root) % numSlices + numSlices) % numSlices;
     v.rateScale = v.sample->sampleRate / sampleRate;
 
     // Slices play at the sample's own pitch: the key picks the slice, not the pitch.
@@ -717,13 +751,22 @@ SamplerEngine::Voice* SamplerEngine::startVoice (const InstrumentMap& srcMap, co
         env->noteOn();
     }
 
+    // The group's fader and the note's own expression start where they are now
+    v.mixL = v.mixR = 1.0f;
+    if (juce::isPositiveAndBelow (layer.mixGroup, (int) srcMap.mix.size()))
+    {
+        v.mixL = srcMap.mix[(size_t) layer.mixGroup].gainL;
+        v.mixR = srcMap.mix[(size_t) layer.mixGroup].gainR;
+    }
+    v.noteBend = channel > 0 ? mpe.get (channel).bendSemitones : 0.0f;
+
     updateRegion (v);
     startModulation (v);   // also gives the sample-start modulation for this note
     v.pos = v.regionStart + juce::jlimit (0.0, 0.999, (double) v.startMod) * (v.regionEnd - v.regionStart);
     v.grainHead = v.regionStart + eng.grnPos * (v.regionEnd - v.regionStart);
     v.untilNextGrain = 0;
     v.stretch = v.mode == PlayMode::granular ? 0 : eng.stretchMode;
-    v.timeInc = v.rateScale * eng.speed;
+    v.timeInc = timeStep (v, eng);
     v.hasPrevGrain = false;
     for (auto& gr : v.grains)
         gr.active = false;
@@ -766,7 +809,7 @@ void SamplerEngine::freeVoice (Voice& v)
 // =====================================================================================
 void SamplerEngine::updateRegion (Voice& v) const
 {
-    const auto len = (double) v.sample->audio.getNumSamples();
+    const auto len = (double) v.sample->length;
     // Each sample (and round-robin variation) has its own points
     const auto& r = *v.region;
     auto s = juce::jlimit (0.0, len, (double) r.start * len);
@@ -778,9 +821,18 @@ void SamplerEngine::updateRegion (Voice& v) const
 
     if (v.mode == PlayMode::slice)
     {
-        const auto sliceLen = (e - s) / 16.0;
-        v.regionStart = s + v.sliceIndex * sliceLen;
-        v.regionEnd = v.regionStart + sliceLen;
+        if (r.slices.empty())
+        {
+            const auto sliceLen = (e - s) / 16.0;
+            v.regionStart = s + v.sliceIndex * sliceLen;
+            v.regionEnd = v.regionStart + sliceLen;
+        }
+        else
+        {
+            const auto k = (size_t) juce::jmin (v.sliceIndex, (int) r.slices.size() - 1);
+            v.regionStart = juce::jlimit (s, e - 16.0, r.slices[k] * len);
+            v.regionEnd = k + 1 < r.slices.size() ? juce::jlimit (v.regionStart + 16.0, e, r.slices[k + 1] * len) : e;
+        }
     }
     else
     {
@@ -800,19 +852,135 @@ void SamplerEngine::updateRegion (Voice& v) const
     v.xfadeLen = juce::jmin ((double) engineOf (*v.layer).loopXfadeMs * 0.001 * v.sample->sampleRate, (le - ls) * 0.5, ls);
 }
 
-float SamplerEngine::read (const SampleData& s, int channel, double pos) const noexcept
+bool SamplerEngine::window (const SampleData& s, int first, int num, const float*& a, const float*& b) noexcept
 {
-    // 4-point Hermite interpolation
-    const int len = s.audio.getNumSamples();
-    const auto* d = s.audio.getReadPointer (juce::jmin (channel, s.audio.getNumChannels() - 1));
-    const int i = (int) std::floor (pos);
+    if (s.paged != nullptr)
+    {
+        // The frames either side of a page are stored with it, so the page of the middle frame has them all
+        const int middle = juce::jlimit (0, s.length - 1, first + num / 2);
+        const int page = middle / PagedAudio::pageFrames;
+        const float* data = s.paged->pages[(size_t) page].load();
+        if (data == nullptr && streamer != nullptr)
+        {
+            if (offline)
+            {
+                streamer->waitFor (s, page);
+                data = s.paged->pages[(size_t) page].load();
+            }
+            else
+                streamer->request (s, page);
+        }
+        const int offset = first - page * PagedAudio::pageFrames + PagedAudio::guard;
+        if (data == nullptr || offset < 0 || offset + num > PagedAudio::stride)
+        {
+            missedReads = true;
+            return false;
+        }
+        a = data + offset;
+        b = s.channels > 1 ? a + PagedAudio::stride : a;
+        return true;
+    }
+
+    a = s.audio.getReadPointer (0);
+    b = s.channels > 1 ? s.audio.getReadPointer (1) : a;
+    if (first >= 0 && first + num <= s.length)
+    {
+        a += first;
+        b += first;
+        return true;
+    }
+    // Over an end of the file: hold the first or last sample
+    const float* source[2] { a, b };
+    for (int ch = 0; ch < s.channels; ++ch)
+        for (int i = 0; i < num; ++i)
+            edge[ch][i] = source[ch][juce::jlimit (0, s.length - 1, first + i)];
+    a = edge[0];
+    b = s.channels > 1 ? edge[1] : a;
+    return true;
+}
+
+void SamplerEngine::read (const SampleData& s, const Interpolator::Bank* bank, double pos, float& l, float& r) noexcept
+{
+    const auto i = (int) std::floor (pos);
     const auto f = (float) (pos - i);
-    auto at = [d, len] (int k) { return d[juce::jlimit (0, len - 1, k)]; };
-    const auto xm1 = at (i - 1), x0 = at (i), x1 = at (i + 1), x2 = at (i + 2);
-    const auto c1 = 0.5f * (x1 - xm1);
-    const auto c2 = xm1 - 2.5f * x0 + 2.0f * x1 - 0.5f * x2;
-    const auto c3 = 0.5f * (x2 - xm1) + 1.5f * (x0 - x1);
-    return ((c3 * f + c2) * f + c1) * f + x0;
+    const float *a, *b;
+
+    if (bank == nullptr)
+    {
+        // 4-point Hermite interpolation: for grains, where there are many at once
+        if (! window (s, i - 1, 4, a, b)) { l = r = 0; return; }
+        auto hermite = [f] (const float* x)
+        {
+            const auto c1 = 0.5f * (x[2] - x[0]);
+            const auto c2 = x[0] - 2.5f * x[1] + 2.0f * x[2] - 0.5f * x[3];
+            const auto c3 = 0.5f * (x[3] - x[0]) + 1.5f * (x[1] - x[2]);
+            return ((c3 * f + c2) * f + c1) * f + x[1];
+        };
+        l = hermite (a);
+        r = b == a ? l : hermite (b);
+        return;
+    }
+
+    const int taps = bank->taps;
+    if (! window (s, i - (taps / 2 - 1), taps, a, b)) { l = r = 0; return; }
+    alignas (32) float w[Interpolator::maxTaps];
+    Interpolator::weights (*bank, f, w);
+    l = Interpolator::apply (w, a, taps);
+    r = b == a ? l : Interpolator::apply (w, b, taps);
+}
+
+// ---------- long files: asking for what comes next ----------
+bool SamplerEngine::isHere (const SampleData& s, double pos) const noexcept
+{
+    if (s.paged == nullptr || offline)
+        return true;
+    const int page = juce::jlimit (0, s.length - 1, (int) pos) / PagedAudio::pageFrames;
+    return s.paged->pages[(size_t) page].load() != nullptr;
+}
+
+void SamplerEngine::askFor (const SampleData& s, double from, double to) noexcept
+{
+    const int first = juce::jlimit (0, s.length - 1, (int) from) / PagedAudio::pageFrames;
+    const int last = juce::jlimit (0, s.length - 1, (int) to) / PagedAudio::pageFrames;
+    for (int page = first; page <= juce::jmin (last, first + 64); ++page)
+        streamer->request (s, page);
+}
+
+void SamplerEngine::lookAhead (Voice& v) noexcept
+{
+    const auto& s = *v.sample;
+    const bool stretched = v.stretch != 0 && v.mode != PlayMode::granular;
+    const auto speed = std::abs (stretched ? v.timeInc : v.inc);
+    const auto margin = 0.03 * s.sampleRate;
+    const auto reach = juce::jmax ((double) PagedAudio::pageFrames, 0.7 * sampleRate * speed);
+
+    if (v.mode == PlayMode::granular)
+    {
+        const auto region = v.regionEnd - v.regionStart;
+        const auto centre = v.grainHead + (double) v.grainPosOffset * region;
+        const auto half = 0.5 * v.grainSpray * region + engineOf (*v.layer).grnSizeMs * v.grainSizeMul * 0.001 * sampleRate * speed;
+        askFor (s, juce::jmax (v.regionStart - margin, centre - half), juce::jmin (v.regionEnd + margin, centre + half + 0.7 * s.sampleRate));
+        return;
+    }
+    const bool loops = v.loopValid && (v.mode == PlayMode::loop || v.mode == PlayMode::pingPong);
+    if (v.mode == PlayMode::pingPong && v.direction < 0)
+    {
+        askFor (s, juce::jmax (v.loopStart, v.pos - reach) - margin, v.pos + margin);
+        return;
+    }
+    const auto end = loops ? v.loopEnd : v.regionEnd;
+    askFor (s, v.pos - margin, juce::jmin (end, v.pos + reach) + margin);
+    if (loops && v.mode == PlayMode::loop && v.pos + reach > end)
+        askFor (s, v.loopStart - v.xfadeLen - margin, juce::jmin (end, v.loopStart + reach - (end - v.pos)));
+}
+
+double SamplerEngine::timeStep (const Voice& v, const LayerEngine& e) const noexcept
+{
+    // Tempo Sync: as many of the recording's beats per second as the host plays
+    if (e.tempoSync && tempo > 0)
+        if (const auto frames = v.region->framesPerBeat (v.pos / juce::jmax (1, v.sample->length), v.sample->length, v.sample->sampleRate); frames > 0)
+            return juce::jlimit (0.02, 32.0, frames * tempo / 60.0 / sampleRate * e.speed);
+    return v.rateScale * e.speed;
 }
 
 void SamplerEngine::triggerGrain (Voice& v)
@@ -830,6 +998,12 @@ void SamplerEngine::triggerGrain (Voice& v)
         const auto centre = v.grainHead + (double) v.grainPosOffset * region + spray;
         g.pos = juce::jlimit (v.regionStart, v.regionEnd, centre) - g.inc * g.length * 0.5;
         g.pos = juce::jmax (0.0, g.pos);
+        if (! isHere (*v.sample, g.pos) || ! isHere (*v.sample, g.pos + g.inc * g.length))
+        {
+            askFor (*v.sample, g.pos, g.pos + g.inc * g.length);
+            v.untilNextGrain = 64;   // not in memory yet: try another place in a moment
+            return;
+        }
         g.age = 0;
         g.active = true;
         return;
@@ -842,24 +1016,42 @@ void SamplerEngine::triggerGrain (Voice& v)
 // continues the previous grain (so pitch changes without changing length). Formant: grains two pitch
 // periods long, read at the original rate (times the Formant shift) and started once per *output*
 // period, so the pitch changes while the spectral envelope (formants) stays put.
-double SamplerEngine::bestMatch (const SampleData& s, double target, double reference, int window, int length) const noexcept
+double SamplerEngine::bestMatch (const SampleData& s, double target, double reference, int reach, int length) noexcept
 {
-    const auto* d = s.audio.getReadPointer (0);
-    const int n = s.audio.getNumSamples();
+    const int n = s.length;
     const int ref = (int) reference, base = (int) target;
     if (ref < 0 || ref + length >= n)
         return target;
     double best = target, bestScore = -1.0e30;
-    for (int off = -window; off <= window; off += 2)
+
+    // The stretch around the target and the piece to match it with
+    const float *around, *piece;
+    if (s.paged == nullptr)
+    {
+        around = s.audio.getReadPointer (0) + (base - reach);   // only read inside the file, see below
+        piece = s.audio.getReadPointer (0) + ref;
+    }
+    else
+    {
+        length = juce::jmin (length, scratchFrames / 4);
+        reach = juce::jmin (reach, scratchFrames / 4);
+        if (! s.copy (0, base - reach, 2 * reach + length + 1, scratch.data()) || ! s.copy (0, ref, length, scratch.data() + scratchFrames))
+            return target;
+        around = scratch.data();
+        piece = scratch.data() + scratchFrames;
+    }
+
+    for (int off = -reach; off <= reach; off += 2)
     {
         const int c = base + off;
         if (c < 0 || c + length >= n)
             continue;
+        const auto* d = around + (off + reach);
         double dot = 0, energy = 1.0e-9;
         for (int k = 0; k < length; k += 2)
         {
-            dot += (double) d[c + k] * d[ref + k];
-            energy += (double) d[c + k] * d[c + k];
+            dot += (double) d[k] * piece[k];
+            energy += (double) d[k] * d[k];
         }
         const auto score = dot / std::sqrt (energy);
         if (score > bestScore) { bestScore = score; best = c; }
@@ -918,26 +1110,25 @@ void SamplerEngine::startStretchGrain (Voice& v, const SampleData& s)
     v.untilNextGrain = juce::jmax (1, (int) std::round (spacing));
 }
 
-void SamplerEngine::stretchFrame (Voice& v, const SampleData& s, bool stereo, float& l, float& r)
+void SamplerEngine::stretchFrame (Voice& v, const SampleData& s, float& l, float& r)
 {
     if (--v.untilNextGrain <= 0)
         startStretchGrain (v, s);
     l = r = 0;
-    const auto last = (double) s.audio.getNumSamples() - 1;
+    const auto last = (double) s.length - 1;
     for (auto& g : v.grains)
     {
         if (! g.active)
             continue;
         const auto w = hann ((float) g.age / (float) g.length) * g.gain;
-        l += read (s, 0, g.pos) * w;
-        if (stereo)
-            r += read (s, 1, g.pos) * w;
+        float a, b;
+        read (s, v.bank, g.pos, a, b);
+        l += a * w;
+        r += b * w;
         g.pos += g.inc;
         if (++g.age >= g.length || g.pos >= last)
             g.active = false;
     }
-    if (! stereo)
-        r = l;
 }
 
 void SamplerEngine::startModulation (Voice& v)
@@ -982,6 +1173,16 @@ void SamplerEngine::updateModulation (Voice& v, int rampSamples)
     if (ownLfos)
         runLfos (bp.lfos, v.commonLfos);
 
+    // The note's own expression: from its MPE channel, or its key's pressure (or the channel's)
+    {
+        const auto& e = mpe.get (v.channel);
+        const auto pressure = v.channel > 0 ? e.pressure : juce::jmax (polyPressure[(size_t) juce::jlimit (0, 127, v.note)], aftertouch);
+        const auto a = rampSamples > 0 ? 1.0f - std::exp (-(float) rampSamples / (0.004f * (float) sampleRate)) : 1.0f;
+        v.pressure += a * (pressure - v.pressure);
+        v.slide += a * ((v.channel > 0 ? e.slide : 0.5f) - v.slide);
+        v.noteBend += a * ((v.channel > 0 ? e.bendSemitones : 0.0f) - v.noteBend);
+    }
+
     // Sum the routes into each target: global part (this block) + this voice's sources
     std::array<float, Mod::numTargets> mod = globalMod;
     std::array<float, Mod::numSources> source {};
@@ -992,6 +1193,8 @@ void SamplerEngine::updateModulation (Voice& v, int rampSamples)
         source[(size_t) (Mod::lfo1 + i)] = v.lfos[i].value;
     source[Mod::velocity] = (float) v.velocity / 127.0f;
     source[Mod::key] = (float) (v.note - 60) / 60.0f;
+    source[Mod::notePressure] = v.pressure;
+    source[Mod::noteSlide] = v.slide;
     source[Mod::cenv2] = ownEnvs ? v.commonEnv2Value : v.env2Value;
     source[Mod::cenv3] = ownEnvs ? v.commonEnv3Value : v.env3Value;
     for (int i = 0; i < 4; ++i)
@@ -1044,6 +1247,18 @@ void SamplerEngine::renderVoice (Voice& v, int start, int num)
     if (! v.active)
         return;
 
+    // A note whose first page hasn't arrived starts a little later rather than with a hole
+    if (! v.begun)
+    {
+        if (v.sample->paged != nullptr && streamer != nullptr)
+        {
+            lookAhead (v);
+            if (! isHere (*v.sample, v.mode == PlayMode::granular ? v.grainHead : v.pos))
+                return;
+        }
+        v.begun = true;
+    }
+
     auto* out = outputs[(size_t) juce::jlimit (0, numAuxOutputs, v.layer->output)];
     if (out == nullptr)
         out = outputs[0];
@@ -1051,7 +1266,7 @@ void SamplerEngine::renderVoice (Voice& v, int start, int num)
     auto* outR = out->getWritePointer (out->getNumChannels() > 1 ? 1 : 0, start);
     const bool stereoOut = out->getNumChannels() > 1;
     const auto& smp = *v.sample;
-    const bool stereoSample = smp.audio.getNumChannels() > 1;
+    const bool stereoSample = smp.channels > 1;
     const auto killStep = (float) (1.0 / (killSeconds * sampleRate));
     const auto endFade = endFadeSeconds * smp.sampleRate;
 
@@ -1060,6 +1275,24 @@ void SamplerEngine::renderVoice (Voice& v, int start, int num)
     const auto overlap = eng.grnDensity * eng.grnSizeMs * 0.001f;
     const auto grainNorm = 1.0f / std::sqrt (juce::jmax (1.0f, overlap));
     const auto freezePos = v.regionStart + eng.grnPos * (v.regionEnd - v.regionStart);
+
+    // The group's fader, from the newest map, reached over this stretch
+    float mixL = 1, mixR = 1;
+    if (v.map == map && juce::isPositiveAndBelow (v.layer->mixGroup, (int) map->mix.size()))
+    {
+        mixL = map->mix[(size_t) v.layer->mixGroup].gainL;
+        mixR = map->mix[(size_t) v.layer->mixGroup].gainR;
+    }
+    else if (map != nullptr)
+    {
+        // Started from an older version of the instrument: find its group by name
+        mixL = v.mixL;
+        mixR = v.mixR;
+        const auto key = v.map->mix[(size_t) v.layer->mixGroup].key;
+        for (const auto& g : map->mix)
+            if (g.key == key) { mixL = g.gainL; mixR = g.gainR; }
+    }
+    const auto mixStep = 1.0f / juce::jmax (1.0f, (float) (0.01 * sampleRate));
 
     for (int i = 0; i < num; ++i)
     {
@@ -1076,8 +1309,15 @@ void SamplerEngine::renderVoice (Voice& v, int start, int num)
                 }
             }
             updateModulation (v, pitchChunk);
-            v.inc = v.rateScale * std::exp2 ((v.semis + eng.tuneSemis + pitchBendSemis + v.pitchMod) / 12.0f);
-            v.timeInc = v.rateScale * eng.speed;
+            const auto tuned = tuning.isActive() && v.mode != PlayMode::slice ? tuning.getPitch ((float) v.note) - (float) v.note : 0.0f;
+            v.inc = v.rateScale * std::exp2 ((v.semis + tuned + eng.tuneSemis + pitchBendSemis + v.noteBend + v.pitchMod) / 12.0f);
+            v.timeInc = timeStep (v, eng);
+            v.bank = highQuality ? &Interpolator::get().bankFor (v.stretch == 2 ? v.rateScale * eng.formantRatio : v.inc) : nullptr;
+            if (smp.paged != nullptr && streamer != nullptr && (v.untilLookAhead -= pitchChunk) <= 0)
+            {
+                v.untilLookAhead = 1024;
+                lookAhead (v);
+            }
         }
 
         float l = 0, r = 0;
@@ -1088,9 +1328,8 @@ void SamplerEngine::renderVoice (Voice& v, int start, int num)
         const auto step = stretched ? v.timeInc : v.inc;
         auto frame = [&] (double at)
         {
-            if (stretched) { stretchFrame (v, smp, stereoSample, l, r); return; }
-            l = read (smp, 0, at);
-            r = stereoSample ? read (smp, 1, at) : l;
+            if (stretched) { stretchFrame (v, smp, l, r); return; }
+            read (smp, v.bank, at, l, r);
         };
 
         switch (v.mode)
@@ -1130,9 +1369,10 @@ void SamplerEngine::renderVoice (Voice& v, int start, int num)
                     const auto t = (float) ((v.pos - (v.loopEnd - v.xfadeLen)) / v.xfadeLen);
                     const auto a = std::cos (t * juce::MathConstants<float>::halfPi);
                     const auto b = std::sin (t * juce::MathConstants<float>::halfPi);
-                    const auto other = v.pos - loopLen;
-                    l = l * a + read (smp, 0, other) * b;
-                    r = stereoSample ? r * a + read (smp, 1, other) * b : l;
+                    float otherL, otherR;
+                    read (smp, v.bank, v.pos - loopLen, otherL, otherR);
+                    l = l * a + otherL * b;
+                    r = r * a + otherR * b;
                 }
                 v.pos += step;
                 break;
@@ -1163,24 +1403,23 @@ void SamplerEngine::renderVoice (Voice& v, int start, int num)
             {
                 if (--v.untilNextGrain <= 0)
                 {
-                    triggerGrain (v);
                     const auto interval = sampleRate / (eng.grnDensity * v.grainDensityMul);
                     v.untilNextGrain = juce::jmax (1, (int) (interval * (0.75 + 0.5 * random.nextDouble())));
+                    triggerGrain (v);
                 }
                 for (auto& g : v.grains)
                 {
                     if (! g.active)
                         continue;
                     const auto w = hann ((float) g.age / (float) g.length);
-                    l += read (smp, 0, g.pos) * w;
-                    if (stereoSample)
-                        r += read (smp, 1, g.pos) * w;
+                    float a, b;
+                    read (smp, nullptr, g.pos, a, b);
+                    l += a * w;
+                    r += b * w;
                     g.pos += g.inc;
-                    if (++g.age >= g.length || g.pos >= smp.audio.getNumSamples())
+                    if (++g.age >= g.length || g.pos >= smp.length)
                         g.active = false;
                 }
-                if (! stereoSample)
-                    r = l;
                 l *= grainNorm;
                 r *= grainNorm;
 
@@ -1207,8 +1446,10 @@ void SamplerEngine::renderVoice (Voice& v, int start, int num)
         v.filter.process (l, r, stereoSample);
         if (! stereoSample)
             r = l;
-        l *= v.panModL;
-        r *= v.panModR;
+        v.mixL += juce::jlimit (-mixStep, mixStep, mixL - v.mixL);
+        v.mixR += juce::jlimit (-mixStep, mixStep, mixR - v.mixR);
+        l *= v.panModL * v.mixL;
+        r *= v.panModR * v.mixR;
 
         v.env2Value = v.env2.getNextSample();
         v.env3Value = v.env3.getNextSample();

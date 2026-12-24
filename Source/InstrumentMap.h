@@ -1,5 +1,5 @@
 #pragma once
-#include <juce_audio_formats/juce_audio_formats.h>
+#include "SampleData.h"
 #include <array>
 #include <map>
 #include <memory>
@@ -12,18 +12,6 @@
 // engine swaps it in atomically; voices that are still playing keep pointing into the map they
 // started from until they finish (see SamplerEngine).
 
-// One audio file in RAM, at its own sample rate (1 or 2 channels).
-struct SampleData
-{
-    juce::AudioBuffer<float> audio;
-    double sampleRate = 44100.0;
-    juce::String path;
-    float peak = 1.0f;      // largest absolute sample value, for non-destructive normalize
-    float periodSamples = 0; // detected pitch period (in the file's samples) for Formant mode; 0 = unknown
-    bool missing = false;   // the file wasn't found: this is the stand-in tone (see SampleCache)
-};
-using SamplePtr = std::shared_ptr<const SampleData>;
-
 // The sample-engine settings: the instrument's knobs, or a layer's own copy ("engine" in its JSON,
 // when "own" is true). Values are in the engine's units.
 struct LayerEngine
@@ -35,6 +23,7 @@ struct LayerEngine
     float loopXfadeMs = 0;
     float grnPos = 0.5f, grnSizeMs = 80, grnDensity = 20, grnSpray = 0, grnPitchRnd = 0;   // pos and spray 0–1
     bool grnFreeze = false;
+    bool tempoSync = false;                 // Stretch and Formant modes follow the host's tempo
 };
 
 // Modulation routing (the "modRoutes" list in the instrument JSON).
@@ -46,10 +35,10 @@ namespace Mod
     // env1–3 and lfo1–4 are the playing layer's own modulators when it has them, otherwise the
     // instrument's; cenv2/cenv3 and clfo1–4 ("common") are always the instrument's.
     enum Source { env2, env3, lfo1, lfo2, lfo3, lfo4, macro1, macro2, macro3, macro4, modWheel, aftertouch, velocity, key, env1,
-                  cenv2, cenv3, clfo1, clfo2, clfo3, clfo4, numSources };
+                  cenv2, cenv3, clfo1, clfo2, clfo3, clfo4, notePressure, noteSlide, numSources };
     inline constexpr const char* sourceIds[] = { "env2", "env3", "lfo1", "lfo2", "lfo3", "lfo4", "macro1", "macro2", "macro3", "macro4",
                                                  "modwheel", "aftertouch", "velocity", "key", "env1",
-                                                 "cenv2", "cenv3", "clfo1", "clfo2", "clfo3", "clfo4" };
+                                                 "cenv2", "cenv3", "clfo1", "clfo2", "clfo3", "clfo4", "notepressure", "noteslide" };
     inline bool isGlobal (int s) noexcept { return s >= macro1 && s <= aftertouch; }
 
     // Per-voice targets. What 100 % means for each is in docs/ui-spec.md (Modulation).
@@ -102,7 +91,8 @@ struct Layer
 
     RRMode rrMode = RRMode::off;
     RRReset rrReset = RRReset::idle;
-    int rrGroup = 0;                        // index into InstrumentMap::rrGroupSizes
+    static constexpr int noRRGroup = 1 << 20;
+    int rrGroup = 0;                        // index into InstrumentMap::rrGroupSizes, or noRRGroup
     std::vector<SamplePtr> samples;         // one per round-robin variation; never empty
 
     // Where each variation plays, as fractions of its file (from the sample's entry in the JSON)
@@ -110,12 +100,20 @@ struct Layer
     {
         float start = 0.0f, end = 1.0f;
         float loopStart = 0.3f, loopEnd = 0.8f;
+
+        std::vector<float> slices;                        // where each slice starts (Slice mode); empty = 16 equal ones
+        float bpm = 0;                                    // the recording's tempo, 0 = unknown
+        std::vector<std::pair<float, float>> warp;        // (place in the file, beat it falls on), in order
+
+        // Frames of the file per beat around `position` (a fraction of the file); 0 when the tempo isn't known
+        double framesPerBeat (double position, double lengthInFrames, double fileRate) const noexcept;
     };
     std::vector<Region> regions;            // same size as `samples`
 
     float gain = 1.0f;                      // from volume dB
     float panL = 1.0f, panR = 1.0f;         // balance law, centre = unity
-    int output = 0;                         // 0 = Main (multi-out comes later)
+    int output = 0;                         // 0 = Main, 1-3 = Bus 2-4
+    int mixGroup = 0;                       // index into InstrumentMap::mix
 
     Trigger trigger = Trigger::attack;
     float releaseGain = 0.5f;               // from releaseVolume dB
@@ -154,6 +152,11 @@ struct InstrumentMap
     int defaultKeyswitch = -1;              // lowest keyswitch note, active until another is pressed
     int missingSamples = 0, loadedSamples = 0;
 
+    // The mixer ("mixer" in the JSON): a fader and pan per layer group. Voices look their group up in the newest
+    // map, so moving a fader is heard on notes that are already playing.
+    struct MixGroup { juce::int64 key = 0; float gainL = 1, gainR = 1; };
+    std::vector<MixGroup> mix;
+
     std::vector<ModRoute> routes;
     std::array<int, 6> fxOrder { 0, 1, 2, 3, 4, 5 };   // 0 saturate, 1 bitcrush, 2 chorus, 3 delay, 4 reverb, 5 tape
 
@@ -164,12 +167,13 @@ struct InstrumentMap
     bool isKeyswitch (int note) const noexcept { return note >= 0 && note < 128 && keyswitchArticulation[(size_t) note] >= 0; }
 };
 
-// Loads sample files into RAM and keeps them while any map uses them, so editing the layers
+// Loads sample files and keeps them while any map uses them, so editing the layers
 // doesn't reload every file. Used from one thread only (the loader thread).
 class SampleCache
 {
 public:
-    SampleCache();
+    // With a streamer, long files are read from disk while they play; without one, everything goes into RAM.
+    explicit SampleCache (SampleStreamer* = nullptr);
 
     // Finds and loads a sample named in the instrument. Names can be absolute paths or bare
     // file names; bare names are looked up in `extraFolder` (if any), then in
@@ -177,6 +181,11 @@ public:
     // A file that can't be found or read gives a quiet sine at the layer's root pitch, so the
     // mapping can still be played and checked (SampleData::missing tells which).
     SamplePtr get (const juce::String& name, const juce::File& extraFolder, int rootNote);
+
+    // Makes sure the places where notes start and loop are in memory (long files)
+    void prepare (const SamplePtr&, const Layer::Region&);
+    // The loudest sample value; reads the whole file the first time
+    float peakOf (const SamplePtr&);
 
     // Drops samples no map uses any more.
     void prune();
@@ -188,6 +197,7 @@ private:
     SamplePtr load (const juce::File&);
     SamplePtr missingTone (int rootNote);
 
+    SampleStreamer* streamer = nullptr;
     juce::AudioFormatManager formats;
     std::map<juce::String, SamplePtr> cache;          // key: full path, or "~tone:<root>"
     std::map<juce::String, juce::Time> loadedAt;      // file modification time when it was loaded

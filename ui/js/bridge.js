@@ -85,7 +85,7 @@ class JuceParam {
 // bridge.param(id) returns this wrapper for them, so every control and display follows the selected
 // layer without knowing about it. The layer's values are saved in the instrument.
 export const ENGINE_IDS = ['play_mode', 'stretch_mode', 'time_speed', 'formant', 'tune', 'fine', 'loop_xfade',
-  'grn_pos', 'grn_size', 'grn_density', 'grn_spray', 'grn_pitchrnd', 'grn_freeze'];
+  'grn_pos', 'grn_size', 'grn_density', 'grn_spray', 'grn_pitchrnd', 'grn_freeze', 'tempo_sync'];
 const ADSR = ['attack', 'decay', 'sustain', 'release'], LFO = ['shape', 'rate', 'depth', 'phase', 'fade'];
 export const LAYER_GROUPS = {
   engine: ENGINE_IDS,
@@ -147,7 +147,7 @@ export async function createBridge() {
   const layersEv = new Emitter();
   const recStateEv = new Emitter();
   const recTakeEv = new Emitter();
-  let mockRec = null;
+  let mockRec = null, mockResample = false, resampled = 0;
   const meterEv = new Emitter();
   const presetEv = new Emitter();
   let instrument = null;   // { version, velocityCurve, layers: [...] }
@@ -190,7 +190,8 @@ export async function createBridge() {
       for (const [note, { start, vel }] of mockHeld)
         for (const l of instrument?.layers || [])
           if (note >= l.lo && note <= l.hi && vel >= l.vlo && vel <= l.vhi) playheads.push([l.id, 0, Math.min(1, (now - start) / 4800)]);
-      meterEv.emit({ l: 0.55 + 0.1 * Math.sin(t), r: 0.5 + 0.1 * Math.cos(t * 1.3), voices: 6, cpu: 4.1, playheads });
+      if (mockResample) resampled += 0.08;
+      meterEv.emit({ memory: 212.4, gaps: 0, resampling: mockResample ? resampled : -1, l: 0.55 + 0.1 * Math.sin(t), r: 0.5 + 0.1 * Math.cos(t * 1.3), voices: 6, cpu: 4.1, playheads });
     }, 80);
   }
 
@@ -241,8 +242,38 @@ export async function createBridge() {
       return { ok: true, message: name === 'Init' ? 'Clean Init sound: no effects, no layers' : `New instrument “${name}”`, instrument: JSON.stringify(instrument) };
     }
   };
+  // ---------- preview-mode sample tools: the same edits to the instrument, without looking at audio ----------
+  const mockSettings = { mpe: false, mpeRange: 48, bendRange: 2, memoryMB: 1024, tuningName: 'Standard', followsMts: false, mtsConnected: false, scales: ['Just', 'Pythagorean'] };
+  function mockSample(id, variation, edit) {
+    const inst = JSON.parse(JSON.stringify(instrument)), l = inst.layers.find((x) => x.id === id);
+    if (!l) return { ok: false, message: 'Select a layer first' };
+    let s = l.samples[variation || 0];
+    if (typeof s !== 'object') s = l.samples[variation || 0] = { file: s, start: 0, end: 1, loopStart: 0.3, loopEnd: 0.8 };
+    const message = edit(s);
+    instrument = inst;
+    layersEv.emit(instrument);
+    return { ok: true, message };
+  }
   async function mockCommand(name, ...args) {
     switch (name) {
+      case 'getSettings': return { ...mockSettings };
+      case 'setSettings': Object.assign(mockSettings, JSON.parse(args[0])); return { ok: true };
+      case 'tuning':
+        if (args[0] === 'mts') mockSettings.followsMts = !!args[1]; else mockSettings.tuningName = args[0] === 'standard' ? 'Standard' : args[0];
+        return { ok: true, message: args[0] === 'mts' ? '' : 'Tuning: ' + mockSettings.tuningName };
+      case 'slice': return mockSample(args[0], args[1], (s) => {
+        const n = args[2] === 'equal' ? args[3] : args[2] === 'transients' ? Math.round(4 + args[3] / 8) : 0, w = (i) => (args[2] === 'transients' && i ? 0.25 * Math.sin(i * 2.4) : 0);
+        s.slices = Array.from({ length: n }, (_, i) => Math.round((s.start + (i + w(i)) * (s.end - s.start) / n) * 1e6) / 1e6);
+        delete s.warp;
+        return n ? `${n} slices` : '16 equal slices';
+      });
+      case 'findLoop': return mockSample(args[0], args[1], (s) => { s.loopStart = 0.412; s.loopEnd = 0.866; return 'Loop of 2.18 s, 98 % match'; });
+      case 'tempo': return mockSample(args[0], args[1], (s) => {
+        if (args[2] === 'set') s.bpm = args[3]; else if (args[2] === 'guess' || !s.bpm) s.bpm = 100;
+        if (args[2] === 'warp') s.warp = [[0, 0], [1, 8]]; else delete s.warp;
+        return s.bpm + ' BPM, 8.0 beats';
+      });
+      case 'resample': mockResample = !mockResample; resampled = 0; return { ok: true, message: mockResample ? 'Recording what you play. Press again to stop.' : 'Preview: nothing was recorded' };
       case 'presetList': return mockPresets.list();
       case 'presetCurrent': return mockPresets.current;
       case 'presetLoad': return mockPresets.load(args[0]);

@@ -69,6 +69,12 @@ void MtyaSamplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         if (meta.getMessage().isNoteOn())
             learnFifo.write (1).forEach ([&] (int i) { learnNotes[(size_t) i] = meta.getMessage().getNoteNumber(); });
 
+    // A host rendering to a file can wait: for the instrument to load, and for samples from the disk
+    const bool offline = isNonRealtime();
+    engine.setOffline (offline);
+    if (offline)
+        loader.waitUntilReady();
+
     bool playing = false;
     double bpm = 0;
     if (auto* head = getPlayHead())
@@ -89,8 +95,10 @@ void MtyaSamplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             aux[i] = &auxBuffers[i];
         }
 
+    engine.setTempo (bpm);
     engine.process (main, aux, midi, playing);
     fx.process (main, bpm);
+    outputRecorder.process (main);
     clipPlayer.process (main, getSampleRate());
 
     main.applyGain (masterVol->load() / 100.0f);
@@ -138,6 +146,7 @@ void MtyaSamplerProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     state.setProperty ("instrument", getInstrumentJson(), nullptr);
+    state.setProperty ("settings", juce::JSON::toString (getSettings(), true), nullptr);
     state.setProperty ("presetName", presets.name, nullptr);
     state.setProperty ("presetCategory", presets.category, nullptr);
     state.setProperty ("presetPath", presets.path, nullptr);
@@ -158,9 +167,10 @@ void MtyaSamplerProcessor::setStateInformation (const void* data, int sizeInByte
             presets.name = state.getProperty ("presetName", "Init").toString();
             presets.category = state.getProperty ("presetCategory").toString();
             presets.path = state.getProperty ("presetPath").toString();
+            setSettings (juce::JSON::parse (state.getProperty ("settings").toString()));   // none in older projects: the defaults
             editorWidth = (int) state.getProperty ("editorWidth", 0);
             editorHeight = (int) state.getProperty ("editorHeight", 0);
-            for (auto id : { "instrument", "presetName", "presetCategory", "presetPath", "editorWidth", "editorHeight" })
+            for (auto id : { "instrument", "settings", "presetName", "presetCategory", "presetPath", "editorWidth", "editorHeight" })
                 state.removeProperty (id, nullptr);
             apvts.replaceState (state);
             if (presets.onChange)
@@ -169,6 +179,82 @@ void MtyaSamplerProcessor::setStateInformation (const void* data, int sizeInByte
                 setInstrumentJson (inst, true);
         }
     }
+}
+
+juce::var MtyaSamplerProcessor::getSettings() const
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("mpe", engine.mpeEnabled.load());
+    o->setProperty ("mpeRange", engine.mpeBendRange.load());
+    o->setProperty ("bendRange", engine.bendRange.load());
+    o->setProperty ("memoryMB", (int) (loader.streamer.getMemoryLimit() / (1024 * 1024)));
+    o->setProperty ("tuning", juce::JSON::parse (engine.tuning.toText()));
+    return juce::var (o);
+}
+
+void MtyaSamplerProcessor::setSettings (const juce::var& s)
+{
+    auto num = [&s] (const char* k, double fallback, double lo, double hi) { return juce::jlimit (lo, hi, s.hasProperty (k) ? (double) s[k] : fallback); };
+    engine.mpeEnabled = (bool) s["mpe"];
+    engine.mpeBendRange = (float) num ("mpeRange", 48, 1, 96);
+    engine.bendRange = (float) num ("bendRange", 2, 0, 48);
+    loader.streamer.setMemoryLimit ((juce::int64) num ("memoryMB", 1024, 64, 262144) * 1024 * 1024);
+    engine.tuning.fromText (juce::JSON::toString (s["tuning"]));
+}
+
+// ---------------- resampling ----------------
+bool MtyaSamplerProcessor::OutputRecorder::start (const juce::File& f, double sampleRate)
+{
+    stop();
+    if (sampleRate <= 0 || f.getParentDirectory().createDirectory().failed())
+        return false;
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::OutputStream> out (f.createOutputStream().release());
+    if (out == nullptr)
+        return false;
+    auto w = wav.createWriterFor (out, juce::AudioFormatWriterOptions{}.withSampleRate (sampleRate).withNumChannels (2).withBitsPerSample (24));
+    if (w == nullptr)
+        return false;
+    file = f;
+    rate = sampleRate;
+    frames = 0;
+    auto threaded = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (w.release(), thread, 1 << 17);
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        writer = std::move (threaded);
+    }
+    active = true;
+    return true;
+}
+
+juce::File MtyaSamplerProcessor::OutputRecorder::stop()
+{
+    active = false;
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> finished;
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        finished = std::move (writer);
+    }
+    if (finished == nullptr)
+        return {};
+    finished.reset();   // writes what's left
+    if (frames.load() > 0)
+        return file;
+    file.deleteFile();
+    return {};
+}
+
+void MtyaSamplerProcessor::OutputRecorder::process (const juce::AudioBuffer<float>& b) noexcept
+{
+    if (! active.load (std::memory_order_relaxed) || b.getNumChannels() < 2)
+        return;
+    const juce::SpinLock::ScopedTryLockType sl (lock);
+    if (! sl.isLocked() || writer == nullptr)
+        return;
+    if (frames.load() == 0 && b.getMagnitude (0, b.getNumSamples()) < 1.0e-4f)
+        return;   // starts with the first sound
+    if (writer->write (b.getArrayOfReadPointers(), b.getNumSamples()))
+        frames += b.getNumSamples();
 }
 
 bool MtyaSamplerProcessor::popLearnedNote (int& note)

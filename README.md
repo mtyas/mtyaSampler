@@ -82,7 +82,7 @@ cmake --build build
 
 Every push to `main` is also built and tested on all three systems by [GitHub Actions](.github/workflows/build.yml); pushing a tag like `v0.1.0` publishes the zips as a release.
 
-**Tests:** `build-mac/mtyaEngineTests_artefacts/Release/mtyaEngineTests` (the sampler engine, offline) and `mtyaPluginTests` (the whole plugin: buses, saved state, MIDI auto-sampling). Each prints one line per check.
+**Tests:** `build-mac/mtyaEngineTests_artefacts/Release/mtyaEngineTests` (the sampler engine, offline), `mtyaLibraryTests` (long files from disk, imports, slices, loops, tempo, MPE and tuning) and `mtyaPluginTests` (the whole plugin: buses, saved state, MIDI auto-sampling). Each prints one line per check.
 
 ## Develop the UI in a browser
 

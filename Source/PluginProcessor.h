@@ -92,6 +92,33 @@ public:
     };
     ClipPlayer clipPlayer;
 
+    // Settings of this copy of the plugin that aren't part of the sound: MPE, bend range, tuning, memory for
+    // long samples. A JSON object, saved with the project. Message thread.
+    juce::var getSettings() const;
+    void setSettings (const juce::var&);
+
+    // Resampling: writes the main output to a file while it's on. Message thread, except process().
+    class OutputRecorder
+    {
+    public:
+        OutputRecorder() { thread.startThread(); }
+        ~OutputRecorder() { stop(); thread.stopThread (4000); }
+        bool start (const juce::File&, double sampleRate);
+        juce::File stop();                                   // the finished file, or none if nothing was recorded
+        bool isActive() const noexcept { return active.load(); }
+        double seconds() const noexcept { return (double) frames.load() / rate; }
+        void process (const juce::AudioBuffer<float>&) noexcept;   // audio thread
+    private:
+        juce::TimeSliceThread thread { "mtyaSampler resampling" };
+        std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
+        juce::SpinLock lock;                                 // the audio thread only tries it
+        juce::File file;
+        double rate = 44100;
+        std::atomic<bool> active { false };
+        std::atomic<juce::int64> frames { 0 };
+    };
+    OutputRecorder outputRecorder;
+
     // Note-ons from the host and the on-screen keyboard, for "Learn key range". Audio → message thread.
     bool popLearnedNote (int& note);
 

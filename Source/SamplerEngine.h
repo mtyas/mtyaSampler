@@ -1,6 +1,9 @@
 #pragma once
 #include "InstrumentMap.h"
 #include "VoiceFilter.h"
+#include "Interpolator.h"
+#include "MpeInput.h"
+#include "NoteTuning.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 
 // The sampler: voices, round robin, trigger modes, voice modes, the playback modes, and per-voice
@@ -56,6 +59,18 @@ public:
     // Loader thread. Maps the audio thread no longer uses, to be deleted. nullptr when none.
     std::unique_ptr<InstrumentMap> popRetired();
 
+    // Where long files are read from while they play (the loader's). Set before the first block.
+    void setStreamer (SampleStreamer* s) noexcept { streamer = s; }
+    // True while the host renders a file: the engine may then wait for the disk instead of leaving a gap.
+    void setOffline (bool isOffline) noexcept { offline = isOffline; }
+    // The host's tempo, for Tempo Sync; 0 = unknown
+    void setTempo (double bpm) noexcept { tempo = bpm; }
+
+    // Any thread
+    std::atomic<bool> mpeEnabled { false };
+    std::atomic<float> mpeBendRange { 48.0f }, bendRange { 2.0f };
+    NoteTuning tuning;
+
     int getActiveVoices() const noexcept { return activeVoiceCount.load(); }
 
     // Audio thread: a parameter's value this block, including global modulation.
@@ -93,6 +108,14 @@ private:
         const SampleData* sample = nullptr;
         const Layer::Region* region = nullptr;   // this variation's start/end/loop points
         int variation = 0;
+
+        bool begun = false;              // false while its first page is still on the way from the disk
+        int untilLookAhead = 0;          // samples until it next asks for the pages it will need
+        const Interpolator::Bank* bank = nullptr;
+        float mixL = 1, mixR = 1;        // its group's fader, smoothed
+        int channel = 0;                 // MIDI channel with MPE on, otherwise 0
+        float noteBend = 0;              // the note's own bend (MPE), smoothed
+        float pressure = 0, slide = 0.5f;
 
         int note = 60, velocity = 100;   // velocity after the curve
         juce::uint64 order = 0;          // start order, for "oldest"
@@ -160,7 +183,7 @@ private:
     // Indices of the parameters the engine reads (-1 when missing)
     struct Ix
     {
-        int playMode, loopXfade, tune, fine, stretchMode, timeSpeed, formant;
+        int playMode, loopXfade, tune, fine, stretchMode, timeSpeed, formant, tempoSync, quality;
         int grnPos, grnSize, grnDensity, grnSpray, grnPitchRnd, grnFreeze;
         int env1[4], env2[4], env3[4];
         int fltType, fltCutoff, fltReso, fltDrive, fltEnvAmt;
@@ -177,7 +200,7 @@ private:
 
     // ---- events ----
     void handleMidi (const juce::MidiMessage&);
-    void noteOn (int note, int rawVelocity);
+    void noteOn (int note, int rawVelocity, int channel);
     void noteOff (int note);
     void releaseKey (int note);
     void resetRoundRobin (Layer::RRReset which);
@@ -186,7 +209,7 @@ private:
     bool layerIsPlayable (const InstrumentMap&, const Layer&, int note, int velocity) const noexcept;
     int pickVariation (const Layer&, int* picks);
     Voice* startVoice (const InstrumentMap&, const Layer&, int note, int velocity, float extraGain, bool isRelease,
-                       int variation, juce::uint32 eventId, float glideFrom, bool hasGlide);
+                       int variation, juce::uint32 eventId, float glideFrom, bool hasGlide, int channel);
     Voice* allocateVoice();
     void stealWithinLayer (const Layer&);
     void kill (Voice&);
@@ -197,11 +220,17 @@ private:
     // ---- rendering ----
     void renderVoice (Voice&, int start, int num);
     void updateRegion (Voice&) const;
-    float read (const SampleData&, int channel, double pos) const noexcept;
+    // `num` frames starting at `first`, for both channels (b = a for mono files). False if they aren't in memory.
+    bool window (const SampleData&, int first, int num, const float*& a, const float*& b) noexcept;
+    void read (const SampleData&, const Interpolator::Bank*, double pos, float& l, float& r) noexcept;
+    bool isHere (const SampleData&, double pos) const noexcept;
+    void askFor (const SampleData&, double from, double to) noexcept;
+    void lookAhead (Voice&) noexcept;
+    double timeStep (const Voice&, const LayerEngine&) const noexcept;
     void triggerGrain (Voice&);
-    void stretchFrame (Voice&, const SampleData&, bool stereo, float& l, float& r);
+    void stretchFrame (Voice&, const SampleData&, float& l, float& r);
     void startStretchGrain (Voice&, const SampleData&);
-    double bestMatch (const SampleData&, double target, double reference, int window, int length) const noexcept;
+    double bestMatch (const SampleData&, double target, double reference, int window, int length) noexcept;
     void updateModulation (Voice&, int rampSamples);
     void startModulation (Voice&);
 
@@ -240,11 +269,13 @@ private:
     bool sustainPedal = false;
     int currentKeyswitch = -1;
     float pitchBendSemis = 0, modWheel = 0, aftertouch = 0;
+    std::array<float, 128> polyPressure {};
+    MpeInput mpe;
     int lastNote = 60;                                // for glide in poly mode
     bool hasLastNote = false;
 
     // Round robin. The state survives instrument edits; indexed by the map's RR group.
-    static constexpr int maxRRGroups = 256;
+    static constexpr int maxRRGroups = 1024;
     std::array<int, maxRRGroups> rrCounter {}, rrLast {};
     std::array<std::atomic<int>, maxRRGroups> rrShown {};
 
@@ -255,6 +286,13 @@ private:
     std::atomic<int> phCount { 0 };
     double samplesSinceNoteOn = 0;
     bool idleResetDone = true, wasPlaying = false;
+
+    SampleStreamer* streamer = nullptr;
+    bool offline = false, highQuality = true, missedReads = false;
+    double tempo = 0;
+    float edge[2][Interpolator::maxTaps + 8] {};       // for reads that reach over the ends of a file
+    static constexpr int scratchFrames = 8192;
+    std::vector<float> scratch;                       // for matching grains across pages
 
     double now = 0;                                   // sample clock
     juce::Random random;

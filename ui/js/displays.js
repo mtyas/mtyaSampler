@@ -60,7 +60,11 @@ export function setupDisplays(bridge) {
     $('w-loop').style.display = loop ? '' : 'none';
     $('w-looplines').setAttribute('d', loop ? `M${ls} 0 V200 M${le} 0 V200` : '');
     slices = '';
-    if (mode === 3) for (let i = 1; i < 16; i++) { const x = (s + i * (e - s) / 16).toFixed(1); slices += `M${x} 0 V200 `; }
+    if (mode === 3) {
+      // The sample's own slices, or 16 equal ones
+      const own = region.slices && region.slices.length ? region.slices.map((p) => p * 1000).filter((x) => x > s + 1 && x < e - 1) : Array.from({ length: 15 }, (_, i) => s + (i + 1) * (e - s) / 16);
+      for (const x of own) slices += `M${x.toFixed(1)} 0 V200 `;
+    }
     $('w-slices').setAttribute('d', slices);
     const gp = s + val('grn_pos') / 100 * (e - s), gw = 20 + val('grn_spray') * 2.4 * (e - s) / 1000;   // inside the start–end range, like the engine
     $('w-grain').style.display = mode === 4 ? '' : 'none';

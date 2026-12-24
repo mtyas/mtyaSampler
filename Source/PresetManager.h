@@ -19,6 +19,8 @@ public:
 
     juce::var save (const juce::String& name, const juce::String& category);   // { ok, message }
     juce::var load (const juce::File&);                                       // { ok, message }
+    juce::var toJson (const juce::String& name, const juce::String& category) const;   // the current sound as a preset
+    juce::var apply (const juce::var& preset, const juce::String& name, const juce::String& category, const juce::String& path);
     juce::var step (int delta);                                               // previous / next in the list
     // The clean starting point (ui/clean-init.json): no effects, no modulation, no layers.
     // `newName` names the new, not yet saved, sound ("Init" by default). The result carries the instrument JSON.

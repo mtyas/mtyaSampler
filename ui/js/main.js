@@ -8,6 +8,7 @@ import { setupModMatrix } from './modmatrix.js';
 import { setupPresets } from './presets.js';
 import { setupAbout } from './about.js';
 import { setupRegions } from './regions.js';
+import { setupTools } from './tools.js';
 
 const $ = (id) => document.getElementById(id);
 const W = 1280, H = 920;
@@ -227,6 +228,7 @@ async function boot() {
   setupAbout(bridge);
   regions = setupRegions(bridge, ui, displays);
   regions.load(layers.current());
+  setupTools(bridge, ui, regions, layers);
 
   // Playheads: the notes playing the sample shown in the editor
   bridge.onMeters((m) => {
@@ -263,6 +265,7 @@ async function boot() {
     e.preventDefault();
     dragDepth = 0; zone.hidden = true;
     const files = [...e.dataTransfer.files].filter((f) => AUDIO.test(f.name));
+    if (!files.length && [...e.dataTransfer.files].some((f) => /\.(sfz|dspreset|dslibrary|sf2|mtyakit)$/i.test(f.name))) { toast('Use Import instrument on the Layers page for this file'); return; }
     if (!files.length) { toast('Drop WAV, AIFF, FLAC, OGG or MP3 files'); return; }
     if (!bridge.inPlugin) { toast('Dropping samples works inside the plugin'); return; }
     const tooBig = files.find((f) => f.size > 200 * 1024 * 1024);
