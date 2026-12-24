@@ -253,6 +253,29 @@ int main()
         dir.deleteRecursively();
     }
 
+    {
+        std::cout << "A/B" << std::endl;
+        auto& cutoff = *p.apvts.getParameter ("flt_cutoff");
+        const auto demo = p.getInstrumentJson();
+        cutoff.setValueNotifyingHost (0.25f);
+        p.toggleCompare();
+        check (p.abCompare.isB() && std::abs (cutoff.getValue() - 0.25f) < 1.0e-3f, "B starts as a copy");
+        cutoff.setValueNotifyingHost (0.75f);
+        p.setInstrumentJson (R"({"version":1,"layers":[]})", false);
+        auto settings = p.getSettings();
+        settings.getDynamicObject()->setProperty ("bendRange", 7);
+        p.setSettings (settings);
+        p.toggleCompare();
+        check (! p.abCompare.isB() && std::abs (cutoff.getValue() - 0.25f) < 1.0e-3f && p.getInstrumentJson() == demo, "A comes back with its layers");
+        check ((int) p.getSettings()["bendRange"] == 7, "the settings are not part of it");
+        p.toggleCompare();
+        check (std::abs (cutoff.getValue() - 0.75f) < 1.0e-3f && p.getInstrumentJson().length() < 60, "and so does B");
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        p.setStateInformation (state.getData(), (int) state.getSize());
+        check (! p.abCompare.isB(), "a project opens on A");
+    }
+
     p.releaseResources();
     std::cout << (failures == 0 ? "All checks passed" : juce::String (failures) + " check(s) failed") << std::endl;
     return failures == 0 ? 0 : 1;

@@ -440,6 +440,29 @@ juce::var MtyaSamplerEditor::handleCommand (const juce::String& name, const juce
         o->setProperty ("path", presets.path);
         return juce::var (o);
     }
+    if (name == "presetShow")   // undo brought back another preset's sound
+    {
+        presets.name = args[0].toString();
+        presets.category = args[1].toString();
+        presets.path = args[2].toString();
+        if (presets.onChange)
+            presets.onChange();
+        return true;
+    }
+    if (name == "compare")
+    {
+        auto& ab = proc.abCompare;
+        auto* o = new juce::DynamicObject();
+        if (args[0].toString() == "toggle")
+            proc.toggleCompare();
+        else if (args[0].toString() == "copy")
+        {
+            ab.copyToOther();
+            o->setProperty ("message", ab.isB() ? "Copied B to A" : "Copied A to B");
+        }
+        o->setProperty ("b", ab.isB());
+        return juce::var (o);
+    }
     if (name == "about")
     {
         auto* o = new juce::DynamicObject();

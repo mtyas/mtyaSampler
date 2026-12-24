@@ -90,11 +90,7 @@ export function setupTools(bridge, ui, regions, layers) {
     const groups = [...new Set((bridge.getInstrument().layers || []).map((l) => l.group || ''))];
     if (!groups.length) { body.append(h('p', { class: 'meta pop-empty' }, 'No layers yet.')); return; }
     const mixer = clone(bridge.getInstrument().mixer || {});
-    let timer = 0;
-    const save = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => { const inst = clone(bridge.getInstrument()); inst.mixer = clone(mixer); bridge.setInstrument(inst); }, 60);
-    };
+    const save = bridge.delayed(() => { const inst = clone(bridge.getInstrument()); inst.mixer = clone(mixer); return bridge.setInstrument(inst); }, 60);
     const list = h('div', { class: 'mixer' });
     for (const g of groups) {
       const key = g || '-', m = () => (mixer[key] ||= {});

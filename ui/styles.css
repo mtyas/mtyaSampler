@@ -118,13 +118,18 @@ button { cursor: pointer; }
 .brand .word b { font-weight: 700; color: var(--acc); }
 .nav { margin-left: 12px; }
 .nav button { height: 28px; padding: 0 14px; font-size: 12px; }
-.preset { display: flex; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; width: 420px; }
+.preset { display: flex; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; width: 404px; }
+.history { display: flex; gap: 4px; }
+.history .icon-btn:disabled { opacity: .4; cursor: default; }
+.icon-btn.ab { width: 40px; gap: 6px; font-size: 12px; }
+.icon-btn.ab b { opacity: .35; }
+.icon-btn.ab[data-side="a"] b:first-child, .icon-btn.ab[data-side="b"] b:last-child { opacity: 1; color: var(--acc); }
 .preset .icon-btn { width: 32px; height: 32px; border: 0; }
 .preset .name { flex: 1; display: flex; flex-direction: column; align-items: center; line-height: 1.15; }
 .preset .name b { font-size: 14px; font-weight: 600; }
 .preset .name span { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .preset .btn { height: 32px; border: 0; text-transform: none; letter-spacing: .04em; font-size: 12px; }
-.stats { display: flex; align-items: center; gap: 18px; }
+.stats { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
 .stat { display: flex; flex-direction: column; line-height: 1.2; }
 .stat span:first-child { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .stat span:last-child { font-family: var(--mono); font-size: 12px; }

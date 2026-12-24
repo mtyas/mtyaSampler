@@ -9,6 +9,7 @@ import { setupPresets } from './presets.js';
 import { setupAbout } from './about.js';
 import { setupRegions } from './regions.js';
 import { setupTools } from './tools.js';
+import { setupHistory } from './history.js';
 
 const $ = (id) => document.getElementById(id);
 const W = 1280, H = 920;
@@ -123,7 +124,7 @@ async function boot() {
   const QWERTY = 'awsedftgyhujk';
   window.addEventListener('keydown', (e) => {
     if (currentPage === 'create') { if (create) create.key(e); return; }
-    if (e.repeat || e.target.closest('input,select')) return;
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,select')) return;
     const i = QWERTY.indexOf(e.key.toLowerCase());
     if (i < 0) return;
     const n = kbdRange()[0] + 12 + i;
@@ -225,6 +226,7 @@ async function boot() {
   mod.refresh();
   renderOwn();
   const presets = setupPresets(bridge, ui);
+  setupHistory(bridge, ui, bridge.spec.params.map((p) => p.id));
   setupAbout(bridge);
   regions = setupRegions(bridge, ui, displays);
   regions.load(layers.current());

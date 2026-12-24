@@ -27,7 +27,6 @@ export function setupRegions(bridge, ui, displays) {
   const $ = (id) => document.getElementById(id);
   let layerId = null, variation = 0, region = { ...DEFAULT_REGION };
   let dragging = 0;            // > 0 while a knob or marker is being dragged
-  let commitTimer = 0;
   const listeners = new Set();
 
   const layer = () => (bridge.getInstrument().layers || []).find((l) => l.id === layerId);
@@ -47,10 +46,8 @@ export function setupRegions(bridge, ui, displays) {
     scheduleCommit();
   }
 
-  function scheduleCommit(now = false) {
-    clearTimeout(commitTimer);
-    commitTimer = setTimeout(commit, now ? 0 : 120);
-  }
+  const commitLater = bridge.delayed(commit, 120);
+  const scheduleCommit = (now = false) => { commitLater(); if (now) bridge.flushEdits(); };
   async function commit() {
     const inst = JSON.parse(JSON.stringify(bridge.getInstrument()));
     const l = (inst.layers || []).find((x) => x.id === layerId);

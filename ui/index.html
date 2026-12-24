@@ -22,6 +22,11 @@
       <button data-page="layers" aria-pressed="false">Layers</button>
       <button data-page="create" aria-pressed="false">Create</button>
     </nav>
+    <div class="history">
+      <button class="icon-btn" id="undo-btn" aria-label="Undo" disabled><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3 L2.5 6.5 L6 10 M2.5 6.5 H10 a3.5 3.5 0 0 1 0 7 H7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button class="icon-btn" id="redo-btn" aria-label="Redo" disabled><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 L13.5 6.5 L10 10 M13.5 6.5 H6 a3.5 3.5 0 0 0 0 7 H9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button class="icon-btn ab" id="ab-btn" data-side="a" aria-label="Compare A and B" title="Compare two versions of the sound: click to switch between A and B, right-click to copy this one to the other. The Undo steps start again after a switch"><b>A</b><b>B</b></button>
+    </div>
   </div>
   <div class="preset">
     <button class="icon-btn" aria-label="Previous preset" data-action="presetPrev"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 2 L4 7 L9 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>

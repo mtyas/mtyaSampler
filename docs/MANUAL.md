@@ -26,6 +26,8 @@ mtyaSampler is a sampler with three pages: **Main** (play and shape the sound), 
 - **Knobs:** drag up or down. Hold **Shift** for fine moves, use the mouse wheel, or double-click to reset. With a knob selected, the arrow keys, Home and End also work.
 - **Sliders and bars:** click or drag.
 - **Every knob can be automated** from your DAW, and undo works through the host.
+- **Undo and redo** (the arrows in the header, or Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z) take back anything you change in the window: knobs, layers, sample points, modulation, the effects order, or a preset you loaded. One drag is one step. Automation from your DAW is not recorded. The steps last while the window is open.
+- **A B** keeps two versions of the sound to compare: click to switch, right-click to copy the one you hear to the other. B starts as a copy of A. Undo starts afresh after a switch, and only the version you hear is saved with the project.
 - The window can be resized from its corner and remembers its size. The whole UI scales with it.
 - The header shows the preset, the voices playing (out of 96), CPU use, the **Master** volume and the output meter.
 

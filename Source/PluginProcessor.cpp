@@ -156,6 +156,16 @@ void MtyaSamplerProcessor::getStateInformation (juce::MemoryBlock& destData)
         copyXmlToBinary (*xml, destData);
 }
 
+void MtyaSamplerProcessor::toggleCompare()
+{
+    const auto settings = getSettings();
+    const int width = editorWidth, height = editorHeight;
+    abCompare.toggle();
+    setSettings (settings);
+    editorWidth = width;
+    editorHeight = height;
+}
+
 void MtyaSamplerProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
@@ -177,6 +187,7 @@ void MtyaSamplerProcessor::setStateInformation (const void* data, int sizeInByte
                 presets.onChange();
             if (inst.isNotEmpty())
                 setInstrumentJson (inst, true);
+            abCompare.projectLoaded();
         }
     }
 }

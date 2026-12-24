@@ -7,6 +7,7 @@
 #include "SampleLoader.h"
 #include "FxChain.h"
 #include "PresetManager.h"
+#include "ABCompare.h"
 
 // mtyaSampler audio processor.
 //
@@ -72,6 +73,10 @@ public:
     SampleLoader loader;
 
     PresetManager presets { *this };
+
+    // Two versions of the sound to compare. The settings and the window size stay as they are
+    ABCompare abCompare { *this, {} };
+    void toggleCompare();
 
     // Plays a file through the output once (Create page "listen back"). Message thread → audio thread.
     class ClipPlayer

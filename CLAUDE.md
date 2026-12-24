@@ -10,6 +10,7 @@ A VST3 + CLAP **sampler instrument** with sound-design features and a serious mu
   - `js/modmatrix.js`: target popovers on the Env/LFO tags and under each macro, plus the full matrix dialog.
   - `js/fxchain.js`: FX slots (drag to reorder, pencil = settings popover).
   - `js/tools.js`: find loop, slices, tempo, group mixer, settings, import/export, Rec output.
+  - `js/history.js`: undo/redo for everything on the page (steps hold only what changed) and the A/B button. Knob moves reach it through `bridge.onEdit`, instrument changes through `onInstrument`. Delay a write with `bridge.delayed`, never with your own timer, so that Undo can finish it first.
   - `js/presets.js`: preset header, browser and Save dialog. `js/overlay.js`: shared popover/modal helpers.
 - **C++: builds on macOS** (VST3, CLAP, Standalone; `cmake --preset mac`). **Not yet built on Windows.** The first Windows job is to build it, load it in a DAW, and fix whatever the Windows build turns up.
 - **Sampler engine (roadmap 2–3): done, not yet tried in a DAW.**
