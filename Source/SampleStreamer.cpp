@@ -250,14 +250,20 @@ void SampleStreamer::trim()
 
     struct Candidate { juce::uint32 age; SamplePtr sample; int page; };
     std::vector<Candidate> candidates;
+    // The audio thread goes on meanwhile: a page used since `clock` was read is 0 old, not 4 billion
     const auto clock = now();
+    auto ageOf = [clock] (const PagedAudio& paged, int page)
+    {
+        const auto age = clock - paged.lastUsed[(size_t) page].load();
+        return (juce::int32) age < 0 ? 0u : age;
+    };
     {
         const std::lock_guard<std::mutex> guard (lock);
         for (auto& [key, weak] : samples)
             if (auto s = weak.lock())
                 for (int i = 0; i < s->paged->count; ++i)
                     if (s->paged->state[(size_t) i].load() == PagedAudio::ready && ! s->paged->keep[(size_t) i].load())
-                        candidates.push_back ({ clock - s->paged->lastUsed[(size_t) i].load(), s, i });
+                        candidates.push_back ({ ageOf (*s->paged, i), s, i });
     }
     std::sort (candidates.begin(), candidates.end(), [] (const Candidate& a, const Candidate& b) { return a.age > b.age; });
     auto target = bytes->load();
@@ -266,6 +272,8 @@ void SampleStreamer::trim()
         if (target <= max - max / 10 || c.age < 64)   // never what has just been played
             break;
         auto& paged = *c.sample->paged;
+        if (ageOf (paged, c.page) < 64)   // asked for since the list was made
+            continue;
         auto* data = paged.pages[(size_t) c.page].exchange (nullptr);
         paged.state[(size_t) c.page] = PagedAudio::empty;
         if (data != nullptr)

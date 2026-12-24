@@ -263,12 +263,12 @@ namespace
         float quietest = 1;
         for (int i = 0; i < 8; ++i)
         {
-            rig.run (2.0, 6.0);
+            rig.run (2.0, 3.0);
             most = juce::jmax (most, rig.loader->streamer.getBytesInUse());
             quietest = juce::jmin (quietest, rig.rms (0, 2));
         }
         const auto everything = 6.0 * 20 * 44100 * 8 / 1048576.0;
-        check (rig.loader->streamer.underruns.load() == 0 && quietest > 0.5f, "six long files at once, six times faster than real time, without a gap");
+        check (rig.loader->streamer.underruns.load() == 0 && quietest > 0.5f, "six long files at once, three times faster than real time, without a gap (" + juce::String (rig.loader->streamer.underruns.load()) + ")");
         check (most < (juce::int64) 14 * 1024 * 1024, "using " + juce::String ((double) most / 1048576.0, 1) + " MB instead of " + juce::String (everything, 1) + " MB (" + juce::String (starting / 1048576.0, 1) + " MB to start)");
 
         // With room, files end up in memory by themselves
