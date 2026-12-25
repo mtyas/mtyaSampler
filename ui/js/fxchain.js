@@ -62,6 +62,9 @@ export function setupFxChain(bridge) {
         p.onChange(upd);
         bridge.param('fx_delay_sync').onChange(upd);
         upd();
+        const time = knobs.firstElementChild, dim = () => { const on = !!bridge.param('fx_delay_sync').getValue(); time.classList.toggle('dim', on); time.title = on ? 'Sync sets the time' : ''; };
+        bridge.param('fx_delay_sync').onChange(dim);
+        dim();
         row.append(h('label', { class: 'meta fx-div' }, 'Sync to', sel));
       }
       box.append(row);
@@ -90,7 +93,7 @@ export function setupFxChain(bridge) {
         const sync = bridge.param('fx_delay_sync').getValue();
         text = (sync ? bridge.param('fx_delay_div').spec.choices[bridge.param('fx_delay_div').getValue()] : fmt(bridge.param('fx_delay_time').spec, bridge.param('fx_delay_time').getValue())) + ' · FB ' + fmt(s, amtP.getValue());
       }
-      if (key === 'tape') text = `Wow ${Math.round(bridge.param('fx_tape_wow').getValue())} · Flut ${Math.round(bridge.param('fx_tape_flutter').getValue())} · ${fmt(s, amtP.getValue())}`;
+      if (key === 'tape') text = `Wow ${Math.round(bridge.param('fx_tape_wow').getValue())} · Flut ${Math.round(bridge.param('fx_tape_flutter').getValue())}`;
       meta.textContent = text;
     };
     [onP, amtP].forEach((p) => p.onChange(upd));

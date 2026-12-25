@@ -9,6 +9,8 @@
 // The engine side is Source/InstrumentMap.* (parseRoutes) and Source/SamplerEngine.cpp.
 
 import { popover, modal, h } from './overlay.js';
+import { toNorm, fromNorm } from './bridge.js';
+import { fmt, parseValue, setReach } from './controls.js';
 
 export const SOURCES = [
   ['env1', 'Env 1 (Amp)'], ['env2', 'Env 2 (Filter)'], ['env3', 'Env 3 (Mod)'],
@@ -45,6 +47,16 @@ export const DEFAULT_ROUTES = [
   { source: 'macro4', target: 'drive', amount: 40 },
   { source: 'macro4', target: 'param:fx_sat_drive', amount: 40 }
 ];
+
+// The knobs that voice targets move: `apply(value, m)` is the knob with the target at m (1 = 100 %), the
+// same maths as SamplerEngine::updateModulation
+const add = (span) => (v, m) => v + m * span, times = (octaves) => (v, m) => v * Math.pow(2, m * octaves);
+export const reachMaths = {
+  flt_cutoff: { target: 'cutoff', apply: times(6) }, flt_reso: { target: 'reso', apply: add(100) }, flt_drive: { target: 'drive', apply: add(24) },
+  grn_pos: { target: 'grain_pos', apply: add(100) }, grn_size: { target: 'grain_size', apply: times(2) }, grn_density: { target: 'grain_density', apply: times(2) },
+  grn_spray: { target: 'grain_spray', apply: add(100) }, grn_pitchrnd: { target: 'grain_pitchrnd', apply: add(12) },
+  tune: { target: 'pitch', apply: add(24) }, region_start: { target: 'start', apply: add(100) }
+};
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -151,6 +163,80 @@ export function setupModMatrix(bridge, ctx = { layer: () => null }) {
     }, { width: 420 });
   }
 
+  // ---------- popover for one knob (right-click): its value, and what moves it ----------
+  function openControl(anchor, p) {
+    const s = p.spec, voice = reachMaths[s.id]?.target, whole = floatParams.some((x) => x.id === s.id) ? 'param:' + s.id : null;
+    popover(anchor, s.name, (body, api) => {
+      const value = h('input', { type: 'text', class: 'num wide', 'aria-label': s.name + ' value' });
+      const set = (v) => { p.begin(); p.setValue(v); p.end(); value.value = fmt(s, p.getValue()); };
+      value.value = fmt(s, p.getValue());
+      value.onchange = () => { const v = parseValue(s, value.value, p.getValue()); if (v === null) value.value = fmt(s, p.getValue()); else set(v); };
+      value.onkeydown = (e) => { if (e.key === 'Enter') { value.onchange(); api.close(); } };
+      const rows = h('div', { class: 'route-secs' });
+      body.append(h('div', { class: 'pop-foot' }, value,
+        h('button', { class: 'btn plain', onclick: () => set(s.default) }, 'Default: ' + fmt(s, s.default)), h('span', { class: 'meta' })), rows);
+      const macro = /^macro\d$/.test(s.id);
+      if (macro) rows.append(h('button', { class: 'btn', onclick: () => { api.close(); openSource(anchor, s.id); } }, 'Choose what it moves…'));
+      if (!voice && !whole) { value.select(); return; }
+      const section = (scope, title, note) => {
+        const box = h('div', { class: 'route-sec' }, h('div', { class: 'route-sec-head' }, h('b', {}, title), h('span', { class: 'meta' }, note)));
+        const all = routes(scope), mine = all.map((r, i) => [r, i]).filter(([r]) => r.target === voice || r.target === whole);
+        mine.forEach(([r, i]) => {
+          const src = h('select', { 'aria-label': 'Source' });
+          SOURCES.forEach(([id]) => src.append(h('option', { value: id }, sourceLabel(id))));
+          src.value = r.source;
+          src.onchange = () => { all[i].source = src.value; save(scope, all); };
+          box.append(h('div', { class: 'route' }, src,
+            amountControl(r.amount, (v) => { all[i].amount = v; save(scope, all); }),
+            h('button', { class: 'icon-btn', 'aria-label': 'Remove ' + sourceLabel(r.source), onclick: () => { all.splice(i, 1); save(scope, all).then(render); } }, '×')));
+        });
+        const used = new Set(mine.map(([r]) => r.source)), next = ['lfo1', 'lfo2', 'env3', 'modwheel', 'velocity', 'macro1'].find((x) => !used.has(x)) ?? 'lfo1';
+        box.append(h('button', { class: 'btn small add-route', onclick: () => { all.push({ source: next, target: voice ?? whole, amount: 25 }); save(scope, all).then(() => { render(); api.place(); }); } }, '+ Add modulation'));
+        return box;
+      };
+      const render = () => {
+        rows.innerHTML = '';
+        rows.append(section('all', 'Moved by', voice ? 'Each note on its own' : 'The same for every note'));
+        if (voice && layer()) rows.append(section('layer', 'This layer · ' + layer().name, 'Only this layer'));
+      };
+      render();
+      value.select();
+    }, { width: 420 });
+  }
+
+  // ---------- how far modulation can take each knob (the thin outer arc) ----------
+  function drawReach() {
+    const all = routes('all'), own = routes('layer');
+    // What a source can do, as [least, most]
+    const span = (source) => {
+      const m = /^(c?)lfo(\d)$/.exec(source);
+      if (m) { const d = (m[1] ? bridge.globalParam(`lfo${m[2]}_depth`) : bridge.param(`lfo${m[2]}_depth`)).getValue() / 100; return [-d, d]; }
+      if (/^macro\d$/.test(source)) { const v = bridge.param(source).getValue() / 100; return [v, v]; }
+      return source === 'key' ? [-0.6, 0.6] : [0, 1];
+    };
+    const sum = (list, target) => list.filter((r) => r.target === target).reduce(([lo, hi], r) => {
+      const [a, b] = span(r.source).map((x) => x * r.amount / 100);
+      return [lo + Math.min(a, b), hi + Math.max(a, b)];
+    }, [0, 0]);
+    const unit = (x) => Math.max(0, Math.min(1, x));
+    const ids = new Set([...floatParams.map((p) => p.id), 'region_start']);
+    for (const id of ids) {
+      const maths = reachMaths[id], p = id === 'region_start' ? null : bridge.param(id);
+      const scoped = p && p.owner && p.owner();                       // a layer's own knob: shared routes don't reach it
+      const [pl, ph] = p && !scoped ? sum(all, 'param:' + id) : [0, 0];
+      const voice = maths ? sum([...all, ...own], maths.target) : [0, 0];
+      if (id === 'flt_cutoff') { const e = bridge.param('flt_envamt').getValue() / 100; voice[0] += Math.min(0, e); voice[1] += Math.max(0, e); }
+      if (!p || (Math.abs(pl) + Math.abs(ph) + Math.abs(voice[0]) + Math.abs(voice[1]) < 0.004)) { setReach(id, null); continue; }
+      const n = p.getNorm();
+      const end = (o, v) => { const x = unit(n + o); return maths && v ? toNorm(p.spec, maths.apply(fromNorm({ ...p.spec, step: 0 }, x), v)) : x; };
+      const lo = Math.min(n, end(pl, voice[0])), hi = Math.max(n, end(ph, voice[1]));
+      setReach(id, hi - lo < 0.006 ? null : [lo.toFixed(3), hi.toFixed(3)].map(Number));
+    }
+  }
+  let reachDue = false;
+  const reachSoon = () => { if (!reachDue) { reachDue = true; setTimeout(() => { reachDue = false; drawReach(); }, 30); } };
+  bridge.spec.params.forEach((p) => { if (p.type === 'float') bridge.param(p.id).onChange(reachSoon); });
+
   // ---------- the whole matrix ----------
   function openMatrix() {
     let scope = 'all';
@@ -176,7 +262,7 @@ export function setupModMatrix(bridge, ctx = { layer: () => null }) {
         });
         if (!all.length) table.append(h('p', { class: 'meta pop-empty' }, scope === 'layer' ? 'No routes for this layer: it uses the "All layers" routes only.' : 'No routes: nothing is modulated.'));
         body.append(h('div', { class: 'pop-foot' }, tabs,
-          h('span', { class: 'meta' }, scope === 'layer' ? 'Added to the "All layers" routes, for this layer only' : '"LFO n" is a layer\'s own LFO when it has one; "Common LFO n" is always the instrument\'s')),
+          h('span', { class: 'meta' }, scope === 'layer' ? 'Added to the "All layers" routes, for this layer only' : "LFO = the layer's own, if it has one. Common LFO = the instrument's")),
           table,
           h('div', { class: 'pop-foot' },
             h('button', { class: 'btn', onclick: () => { all.push({ source: scope === 'layer' ? 'lfo1' : 'modwheel', target: 'cutoff', amount: 50 }); save(scope, all).then(render); } }, '+ Add route'),
@@ -204,6 +290,7 @@ export function setupModMatrix(bridge, ctx = { layer: () => null }) {
     envTag.title = 'Choose what Env ' + envN + ' modulates' + (envN === 1 ? ' (it always shapes the level too)' : envN === 2 ? ' (it also moves the cutoff through Env Amt)' : '');
     lfoTag.textContent = summary('lfo' + lfoN);
     lfoTag.title = 'Choose what LFO ' + lfoN + ' modulates';
+    reachSoon();
     macroBtns.forEach((b) => { b.textContent = summary('macro' + b.dataset.macro); b.title = 'Choose what ' + sourceLabel('macro' + b.dataset.macro) + ' controls'; });
   }
   envTag.onclick = () => openSource(envTag, 'env' + envN);
@@ -217,6 +304,7 @@ export function setupModMatrix(bridge, ctx = { layer: () => null }) {
     setEnv(n) { envN = n; refresh(); },
     setLfo(n) { lfoN = n; refresh(); },
     refresh,
+    openControl,
     openMatrix
   };
 }

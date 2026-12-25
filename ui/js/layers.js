@@ -135,7 +135,7 @@ export function setupLayers(bridge, ui) {
       const on = i === sel;
       const c = colorOf(l);
       const z = document.createElement('button');
-      z.className = 'zone' + (on ? ' on' : '');
+      z.className = 'zone' + (on ? ' on' : ''); z.dataset.i = i;
       z.setAttribute('aria-label', 'Select ' + l.name + '. Drag to move, drag edges to resize.');
       z.setAttribute('aria-pressed', String(on));
       const velShade = l.vhi > 100 ? 45 : l.vhi > 52 ? 30 : 18;
@@ -273,6 +273,7 @@ export function setupLayers(bridge, ui) {
     $('rr-summary').textContent = `${l.name} · ${n} ${n > 1 ? 'variations · ' + RR_NAMES[l.rrMode] : 'sample'}`;
     const g = $('rr-grid');
     g.innerHTML = '';
+    g.style.gridTemplateColumns = `repeat(${Math.max(2, Math.min(4, n))}, minmax(0, 1fr))`;   // up to 4 fill the width, more take two rows
     l.samples.slice(0, 8).forEach((file, r) => {
       const d = document.createElement('div');
       d.className = 'rrslot' + (r === rrPos % n ? ' on' : '');
@@ -280,7 +281,7 @@ export function setupLayers(bridge, ui) {
         `<svg viewBox="0 0 200 44" preserveAspectRatio="none" aria-hidden="true"><path d="${miniWave(sel * 7 + r)}"/></svg><span class="meta"></span>`;
       d.querySelector('.meta').textContent = baseName(file);
       // Click a variation to edit its start, end and loop points on the Main page
-      d.title = 'Click to pick RR ' + (r + 1) + ' for the sample editor · double-click to open it';
+      d.title = baseName(file) + ': click to pick RR ' + (r + 1) + ' for the sample editor · double-click to open it';
       d.style.cursor = 'pointer';
       d.onclick = () => { if (ui.selectVariation) ui.selectVariation(r); if (doubleTap('rr' + r)) openInEditor(); };
       g.appendChild(d);
@@ -450,6 +451,13 @@ export function setupLayers(bridge, ui) {
     if (editing) return;
     renderGroups(); renderGrid(); renderStrip(); renderTable(); renderRR(); renderCurve(); renderInspector();
   }
+  // Layers sounding now: lit in the list on the Main page and on the map
+  bridge.onMeters((m) => {
+    const on = new Set((m.playheads || []).map((p) => p[0]));
+    const lit = (el, i) => el.classList.toggle('sounding', on.has(layers()[i]?.id));
+    [...$('mini-layers').children].forEach(lit);
+    document.querySelectorAll('.zone[data-i]').forEach((z) => lit(z, +z.dataset.i));
+  });
   // The engine reports where each layer's round robin is (plugin only)
   bridge.onMeters((m) => {
     const l = cur(), el = document.querySelector('[data-rrpos]');

@@ -797,6 +797,27 @@ void MtyaSamplerEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 
 void MtyaSamplerEditor::timerCallback()
 {
+    proc.clipPlayer.collectGarbage();
+    pollLearn();
+
+    // With nothing sounding or moving, five updates a second are plenty. One more goes out when it stops.
+    const auto recorder = proc.recorder.getState();
+    float moved = 0;
+    for (int i = 0; i < proc.engine.paramIds().size(); ++i)
+        moved += (float) (i + 1) * proc.engine.getParamOffset (i);
+    const auto keysDown = proc.engine.getKeysDown();
+    for (const auto word : keysDown)
+        moved += (float) (word % 100003);
+    const bool busy = proc.activeVoices.load() > 0 || proc.meterL.load() > 1.0e-4f || proc.meterR.load() > 1.0e-4f || std::abs (moved - lastMoved) > 1.0e-4f
+                      || proc.clipPlayer.isPlaying() || proc.outputRecorder.isActive()
+                      || recorder["status"].toString() != "idle" || (double) recorder["inDb"] > -70.0;
+    lastMoved = moved;
+    const bool send = busy || wasBusy || ++quietTicks >= 6;
+    wasBusy = busy;
+    if (! send)
+        return;
+    quietTicks = 0;
+
     auto* m = new juce::DynamicObject();
     m->setProperty ("l", proc.meterL.load());
     m->setProperty ("r", proc.meterR.load());
@@ -814,8 +835,43 @@ void MtyaSamplerEditor::timerCallback()
     for (int k = 0, n = proc.engine.getPlayheads (heads, SamplerEngine::maxPlayheads); k < n; ++k)
         playheads.add (juce::Array<juce::var> { heads[k].layerId, heads[k].variation, heads[k].position });
     m->setProperty ("playheads", playheads);
+    juce::Array<juce::var> held;
+    for (int k = 0; k < 128; ++k)
+        if ((keysDown[(size_t) k / 32] >> (k % 32) & 1u) != 0)
+            held.add (k);
+    m->setProperty ("keys", held);
+    if (const auto [note, velocity] = proc.engine.getLastPlayed(); velocity > 0)
+        m->setProperty ("last", juce::Array<juce::var> { note, velocity });
+
+    // For the moving marks: the newest note, and how far modulation moves the shared knobs
+    if (const auto live = proc.engine.getLiveNote(); live.playing)
+    {
+        auto list = [] (const auto& values)
+        {
+            juce::Array<juce::var> a;
+            for (const auto v : values)
+                a.add (v);
+            return juce::var (a);
+        };
+        auto* note = new juce::DynamicObject();
+        note->setProperty ("layer", live.layerId);
+        note->setProperty ("down", live.keyDown);
+        note->setProperty ("seconds", live.seconds);
+        note->setProperty ("env", list (live.env));
+        note->setProperty ("lfo", list (live.lfo));
+        note->setProperty ("cycles", list (live.lfoCycles));
+        auto* knobs = new juce::DynamicObject();
+        for (size_t i = 0; i < live.knob.size(); ++i)
+            knobs->setProperty (SamplerEngine::LiveNote::knobIds[i], live.knob[i]);
+        note->setProperty ("knobs", juce::var (knobs));
+        m->setProperty ("note", juce::var (note));
+    }
+    auto* offsets = new juce::DynamicObject();
+    const auto& ids = proc.engine.paramIds();
+    for (int i = 0; i < ids.size(); ++i)
+        if (const auto o = proc.engine.getParamOffset (i); std::abs (o) > 0.001f)
+            offsets->setProperty (ids[i], o);
+    m->setProperty ("offsets", juce::var (offsets));
     browser.emitEventIfBrowserIsVisible ("meters", juce::var (m));
-    browser.emitEventIfBrowserIsVisible ("recorderState", proc.recorder.getState());
-    proc.clipPlayer.collectGarbage();
-    pollLearn();
+    browser.emitEventIfBrowserIsVisible ("recorderState", recorder);
 }

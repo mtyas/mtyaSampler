@@ -106,6 +106,7 @@ export function setupRegions(bridge, ui, displays) {
     displays.setPeaks(r.peaks || []);
     if (r.seconds) displays.setDuration(r.seconds);
     if (r.meta) $('sel-file-meta').textContent = r.meta;
+    $('sel-file-meta').classList.toggle('warn', /not found/.test(r.meta || ''));
   }
 
   function load(l) {

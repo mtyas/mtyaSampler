@@ -24,12 +24,17 @@ mtyaSampler is a sampler with three pages: **Main** (play and shape the sound), 
 ## The basics
 
 - **Knobs:** drag up or down. Hold **Shift** for fine moves, use the mouse wheel, or double-click to reset. With a knob selected, the arrow keys, Home and End also work.
+- **Type a value:** click the number under a knob. A bare number is taken in the unit shown; `2.5k`, `300 ms` or `1.2 s` work too. Enter keeps it, Esc leaves it as it was.
+- **Right-click a knob** (or an effect's slider) to type its value, go back to its default, or choose what modulates it.
+- **Pictures:** the grain cloud, filter, envelope and LFO are controls too. Drag them; the knobs below follow. Shift is fine, double-click resets.
+- **Moving marks:** the thin blue arc outside a knob is how far modulation can take it, and the white dot is where the newest note has it now. The filter, envelope and LFO pictures show the newest note as well, and the layers that sound are outlined in blue.
+- **Faint controls** do nothing with the present settings; point at one to see what brings it to life.
 - **Sliders and bars:** click or drag.
 - **Every knob can be automated** from your DAW, and undo works through the host.
 - **Undo and redo** (the arrows in the header, or Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z) take back anything you change in the window: knobs, layers, sample points, modulation, the effects order, or a preset you loaded. One drag is one step. Automation from your DAW is not recorded. The steps last while the window is open.
 - **A B** keeps two versions of the sound to compare: click to switch, right-click to copy the one you hear to the other. B starts as a copy of A. Undo starts afresh after a switch, and only the version you hear is saved with the project.
 - The window can be resized from its corner and remembers its size. The whole UI scales with it.
-- The header shows the preset, the voices playing (out of 96), CPU use, the **Master** volume and the output meter.
+- The header shows the preset, the voices playing (out of 96), CPU use, the **Master** volume and the output meter. The meter runs from −48 dB to 0 dB and turns red above that.
 
 ## Main page
 
@@ -241,6 +246,7 @@ Here's what each one controls at first:
 - Click the keys, or use your computer keyboard: **A W S E D F T G Y H U J K** play one octave.
 - Playing a key selects the layer it plays (at velocity 100), so the sample editor shows that sample. If the selected layer already covers the key, it stays selected.
 - **Oct − / Oct +** shift the range.
+- Keys played from your DAW or MIDI keyboard light up here, and **Last Note** shows the newest one with its velocity.
 - On the left are the pitch wheel (±2 semitones, or what you choose in Settings) and the mod wheel.
 - The bar above the keys shows the selected layer's key range (amber) and root key (cyan).
 - A sustain pedal (CC 64) on your MIDI keyboard holds notes.
