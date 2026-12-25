@@ -61,6 +61,7 @@ SamplerEngine::SamplerEngine (ParamList p) : params (std::move (p))
     for (const auto& r : params)
         ids.add (r.id);
     paramOffset.assign (params.size(), 0.0f);
+    shownOffset.reset (new std::atomic<float>[params.size() + 1] {});
 
     auto i = [this] (const juce::String& id) { return ids.indexOf (id); };
     ix.playMode = i ("play_mode");     ix.loopXfade = i ("loop_xfade");
@@ -365,6 +366,7 @@ void SamplerEngine::process (juce::AudioBuffer<float>& main, juce::AudioBuffer<f
         phPosition[(size_t) k].store ((float) juce::jlimit (0.0, 1.0, at / len), std::memory_order_relaxed);
     }
     phCount.store (n, std::memory_order_release);
+    publishLiveNote (n > 0 ? list[0] : nullptr);
     if (streamer != nullptr)
     {
         streamer->end();
@@ -372,6 +374,65 @@ void SamplerEngine::process (juce::AudioBuffer<float>& main, juce::AudioBuffer<f
             streamer->underruns.fetch_add (1);   // blocks with a hole in them
         missedReads = false;
     }
+}
+
+void SamplerEngine::publishLiveNote (const Voice* v) noexcept
+{
+    constexpr auto relaxed = std::memory_order_relaxed;
+    for (size_t i = 0; i < paramOffset.size(); ++i)
+        shownOffset[i].store (paramOffset[i], relaxed);
+    for (size_t word = 0; word < 4; ++word)
+    {
+        juce::uint32 bits = 0;
+        for (size_t bit = 0; bit < 32; ++bit)
+            bits |= keyOrder[word * 32 + bit] != 0 ? 1u << bit : 0u;
+        shownKeys[word].store (bits, relaxed);
+    }
+    if (v != nullptr)
+    {
+        liveLayer.store (v->layer->id, relaxed);
+        liveKeyDown.store (v->keyDown, relaxed);
+        liveSeconds.store ((float) (v->age / sampleRate), relaxed);
+        const float env[] = { v->env1Value, v->env2Value, v->env3Value };
+        for (size_t i = 0; i < 3; ++i)
+            liveEnv[i].store (env[i], relaxed);
+        for (size_t i = 0; i < 4; ++i)
+        {
+            liveLfo[i].store (v->lfos[i].value, relaxed);
+            liveLfoCycles[i].store ((float) v->lfos[i].phase, relaxed);
+        }
+        for (size_t i = 0; i < liveKnob.size(); ++i)
+            liveKnob[i].store (v->shown[i], relaxed);
+    }
+    livePlaying.store (v != nullptr, std::memory_order_release);
+}
+
+std::array<juce::uint32, 4> SamplerEngine::getKeysDown() const noexcept
+{
+    std::array<juce::uint32, 4> k;
+    for (size_t i = 0; i < 4; ++i)
+        k[i] = shownKeys[i].load (std::memory_order_relaxed);
+    return k;
+}
+
+SamplerEngine::LiveNote SamplerEngine::getLiveNote() const noexcept
+{
+    constexpr auto relaxed = std::memory_order_relaxed;
+    LiveNote n;
+    n.playing = livePlaying.load (std::memory_order_acquire);
+    n.keyDown = liveKeyDown.load (relaxed);
+    n.layerId = liveLayer.load (relaxed);
+    n.seconds = liveSeconds.load (relaxed);
+    for (size_t i = 0; i < 3; ++i)
+        n.env[i] = liveEnv[i].load (relaxed);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        n.lfo[i] = liveLfo[i].load (relaxed);
+        n.lfoCycles[i] = liveLfoCycles[i].load (relaxed);
+    }
+    for (size_t i = 0; i < n.knob.size(); ++i)
+        n.knob[i] = liveKnob[i].load (relaxed);
+    return n;
 }
 
 void SamplerEngine::resetRoundRobin (Layer::RRReset which)
@@ -394,7 +455,10 @@ void SamplerEngine::handleMidi (const juce::MidiMessage& m)
     if (mpe.handle (m))
         return;   // one note's bend, pressure or slide
     if (m.isNoteOn())
+    {
+        shownLast.store (m.getNoteNumber() + 256 * m.getVelocity(), std::memory_order_relaxed);
         noteOn (m.getNoteNumber(), m.getVelocity(), mpe.noteChannel (m));
+    }
     else if (m.isNoteOff())
         noteOff (m.getNoteNumber());
     else if (m.isSustainPedalOn())
@@ -1240,6 +1304,10 @@ void SamplerEngine::updateModulation (Voice& v, int rampSamples)
     const auto octaves = v.cutoffOct + v.env2Value * flt.envAmt * envAmtOctaves + mod[Mod::cutoff] * cutoffRangeOctaves;
     v.filter.setTargets (flt.type, std::exp2 (octaves), v.resoSmoothed + mod[Mod::reso],
                          flt.driveDb + mod[Mod::drive] * driveRangeDb, rampSamples);
+
+    v.shown = { std::exp2 (juce::jlimit (4.0f, 15.0f, octaves)), (v.resoSmoothed + mod[Mod::reso]) * 100.0f, flt.driveDb + mod[Mod::drive] * driveRangeDb,
+                (eng.grnPos + v.grainPosOffset) * 100.0f, eng.grnSizeMs * v.grainSizeMul, eng.grnDensity * v.grainDensityMul,
+                v.grainSpray * 100.0f, v.grainPitchRnd, eng.tuneSemis + v.pitchMod + v.noteBend };
 }
 
 void SamplerEngine::renderVoice (Voice& v, int start, int num)

@@ -311,7 +311,9 @@ export function setupCreate(bridge, ui) {
     const g = $('tm-grid');
     const p = plan || buildPlan(s);
     const cols = p.roots.length;
-    g.style.gridTemplateColumns = `auto repeat(${cols}, minmax(${Math.max(20, 9 * p.settings.rr)}px, 1fr))`;
+    g.style.gridTemplateColumns = `auto repeat(${cols}, minmax(${Math.max(18, 9 * p.settings.rr)}px, 1fr))`;
+    g.style.gridTemplateRows = 'auto';
+    g.style.gridAutoRows = 'minmax(26px, 1fr)';
     let html = '<div></div>' + p.roots.map((r) => `<div class="tm-head">${p.settings.pitched ? noteName(r) : p.roots.indexOf(r) + 1}</div>`).join('');
     for (let v = p.settings.vel - 1; v >= 0; v--) {
       html += `<div class="tm-row">${p.zones.find((z) => z.v === v).velLabel}</div>`;

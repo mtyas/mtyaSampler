@@ -21,23 +21,60 @@ export function fmt(spec, v) {
   }
 }
 
+// What someone typed, in the parameter's own unit; null if it isn't a number. A bare number means the
+// unit the value is shown in: "20" on a knob reading 12 ms is 20 ms, "3" on one reading 2.40 kHz is 3 kHz.
+export function parseValue(spec, text, current) {
+  const m = /^\s*([+\-−]?\s*\d*[.,]?\d+)\s*(.*)$/.exec(text);
+  if (!m) return null;
+  let v = parseFloat(m[1].replace('−', '-').replace(',', '.').replace(/\s/g, ''));
+  const unit = m[2].trim().toLowerCase();
+  if (spec.unit === 'Hz') { if (unit ? unit.startsWith('k') : current >= 1000 && v <= spec.max / 1000 && v < 20) v *= 1000; }
+  else if (spec.unit === 's') { if (unit ? unit.startsWith('m') : current < 1) v /= 1000; }
+  else if (spec.unit === 'ms') { if (unit ? unit.startsWith('s') : current >= 1000 && v <= spec.max / 1000) v *= 1000; }
+  if (spec.step) v = Math.round(v / spec.step) * spec.step;
+  return Math.max(spec.min, Math.min(spec.max, v));
+}
+
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const pt = (r, deg) => { const a = deg * Math.PI / 180; return [22 + r * Math.sin(a), 22 - r * Math.cos(a)]; };
-function arc(a0, a1) {
+function arc(a0, a1, r = 17) {
   if (a1 - a0 < 1) a1 = a0 + 1;
-  const [x0, y0] = pt(17, a0), [x1, y1] = pt(17, a1);
-  return `M${x0.toFixed(2)} ${y0.toFixed(2)} A17 17 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  const [x0, y0] = pt(r, a0), [x1, y1] = pt(r, a1);
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
 }
 const TRACK = arc(-135, 135);
 
+// ---------- modulation marks ----------
+// Every knob and slider listens here by parameter id. Two marks, both as positions 0-1:
+//  * reach [from, to]: where modulation can take it (thin outer arc), from modmatrix.js
+//  * live: where it is right now (dot), from the plugin's "meters" event
+const marks = new Map();   // id → { reach, live, draw: Set }
+const marksOf = (id) => { if (!marks.has(id)) marks.set(id, { reach: null, live: null, draw: new Set() }); return marks.get(id); };
+export function setReach(id, reach) {
+  const m = marksOf(id);
+  if (String(m.reach) === String(reach)) return;
+  m.reach = reach; m.draw.forEach((f) => f());
+}
+export function setLive(id, live) {
+  const m = marksOf(id);
+  if (live !== null) live = Math.round(clamp01(live) * 500) / 500;
+  if (m.live === live) return;
+  m.live = live; m.draw.forEach((f) => f());
+}
+
+// Right-click on a knob or slider: main.js sets what opens (modmatrix.js, openControl)
+let menu = null;
+export const setControlMenu = (fn) => { menu = fn; };
+const attachMenu = (el, p) => el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (menu) menu(el, p); });
+
 // Shared drag behaviour: vertical (knob) or horizontal (slider). Shift = fine.
 function attachDrag(el, p, axis, pixels) {
-  let start = 0, startN = 0, active = false;
+  let start = 0, startN = 0, active = false, fine = false;
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     active = true; el.setPointerCapture(e.pointerId);
     start = axis === 'y' ? e.clientY : e.clientX;
-    startN = p.getNorm();
+    startN = p.getNorm(); fine = e.shiftKey;
     if (axis === 'x') { // click-to-position on sliders
       const r = el.getBoundingClientRect();
       startN = clamp01((e.clientX - r.left) / r.width);
@@ -48,8 +85,9 @@ function attachDrag(el, p, axis, pixels) {
   el.addEventListener('pointermove', (e) => {
     if (!active) return;
     const pos = axis === 'y' ? e.clientY : e.clientX;
+    if (e.shiftKey !== fine) { fine = e.shiftKey; start = pos; startN = p.getNorm(); }   // no jump when Shift goes down or up
     const delta = axis === 'y' ? start - pos : pos - start;
-    const scale = (e.shiftKey ? 5 : 1) * pixels / appScale();
+    const scale = (fine ? 5 : 1) * (axis === 'x' ? el.offsetWidth || pixels : pixels) * appScale();
     p.setNorm(clamp01(startN + delta / scale));
   });
   const stop = () => { if (active) { active = false; p.end(); } };
@@ -81,7 +119,7 @@ function attachDrag(el, p, axis, pixels) {
 // The app is drawn at 1280×920 and CSS-scaled; drag distances must use unscaled pixels.
 let _scale = 1;
 export const setAppScale = (s) => { _scale = s; };
-const appScale = () => _scale;
+export const appScale = () => _scale;
 
 function aria(el, p) {
   const v = p.getValue();
@@ -99,10 +137,10 @@ export function knob(bridge, id, color) {
   const root = document.createElement('div');
   root.className = 'knob' + (color === 'mod' ? ' mod' : '');
   root.innerHTML =
-    `<div class="knob-dial" role="slider" tabindex="0" aria-label="${s.name}" title="${s.name} — drag, scroll, shift for fine, double-click to reset">` +
-    `<svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><path class="k-track" d="${TRACK}"/><path class="k-arc"/>` +
+    `<div class="knob-dial" role="slider" tabindex="0" aria-label="${s.name}" title="${s.name}: drag or scroll, Shift for fine steps, double-click to reset, right-click for more">` +
+    `<svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><path class="k-reach"/><path class="k-track" d="${TRACK}"/><path class="k-arc"/><path class="k-live"/>` +
     `<circle class="k-cap" cx="22" cy="22" r="12.5"/><line class="k-ptr" x1="22" y1="22"/></svg></div>` +
-    `<div class="k-label">${s.label ?? s.name}</div><output class="k-value"></output>`;
+    `<div class="k-label">${s.label ?? s.name}</div><output class="k-value" title="Click to type a value"></output>`;
   const dial = root.querySelector('.knob-dial');
   const arcEl = root.querySelector('.k-arc');
   const ptr = root.querySelector('.k-ptr');
@@ -118,7 +156,40 @@ export function knob(bridge, id, color) {
     out.textContent = fmt(s, p.getValue());
     aria(dial, p);
   };
+  const reach = root.querySelector('.k-reach'), live = root.querySelector('.k-live'), mark = marksOf(s.id);
+  const drawMarks = () => {
+    const [a, b] = mark.reach || [0, 0];
+    reach.setAttribute('d', mark.reach ? arc(-135 + 270 * a, -135 + 270 * b, 20.7) : '');
+    const show = mark.live !== null && Math.abs(mark.live - p.getNorm()) > 0.004;
+    const [x, y] = pt(17, -135 + 270 * (mark.live ?? 0));
+    live.setAttribute('d', show ? `M${x.toFixed(2)} ${y.toFixed(2)} l0.01 0` : '');
+  };
+  mark.draw.add(drawMarks);
+  drawMarks();
+  root.typeValue = () => {
+    if (root.querySelector('.k-type')) return;
+    const box = document.createElement('input');
+    box.className = 'k-type'; box.value = fmt(s, p.getValue());
+    box.setAttribute('aria-label', s.name + ' value');
+    out.hidden = true; out.after(box);
+    box.focus(); box.select();
+    let done = false;
+    const finish = (keep) => {
+      if (done) return;
+      done = true;
+      const v = keep ? parseValue(s, box.value, p.getValue()) : null;
+      box.remove(); out.hidden = false;
+      if (v !== null) { p.begin(); p.setValue(v); p.end(); }
+    };
+    box.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { finish(true); dial.focus(); } else if (e.key === 'Escape') { finish(false); dial.focus(); }
+    });
+    box.addEventListener('blur', () => finish(true));
+  };
+  out.addEventListener('click', root.typeValue);
   attachDrag(dial, p, 'y', 180);
+  attachMenu(root, p);
   p.onChange(update);
   update();
   return root;
@@ -129,10 +200,16 @@ export function hslider(bridge, el, id) {
   el.setAttribute('role', 'slider');
   el.setAttribute('tabindex', '0');
   el.setAttribute('aria-label', p.spec.name);
-  el.innerHTML = '<div class="rail"><div class="fill"></div></div>';
+  el.innerHTML = '<div class="rail"><div class="fill"></div><i class="live" hidden></i></div>';
   const fill = el.querySelector('.fill');
   const update = () => { fill.style.width = (p.getNorm() * 100).toFixed(1) + '%'; aria(el, p); el.title = p.spec.name + ': ' + fmt(p.spec, p.getValue()); };
-  attachDrag(el, p, 'x', el.getBoundingClientRect().width || 120);
+  const live = el.querySelector('.live'), mark = marksOf(id);
+  mark.draw.add(() => {
+    live.hidden = mark.live === null || Math.abs(mark.live - p.getNorm()) <= 0.004;
+    live.style.left = ((mark.live ?? 0) * 100).toFixed(1) + '%';
+  });
+  attachDrag(el, p, 'x', 120);
+  attachMenu(el, p);
   p.onChange(update);
   update();
   return { update };

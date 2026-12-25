@@ -52,7 +52,6 @@
         <div class="ph-left" style="align-items:baseline;gap:12px">
           <h2 class="file" id="sel-file">—</h2>
           <span class="meta root-tag">Root <span id="sel-root">C3</span></span>
-          <span class="meta" id="sel-file-meta">44.1 kHz · 24-bit · 4.82 s</span>
           <div class="seg mono rr-pick" role="group" aria-label="Round-robin variation to edit" id="rr-pick" hidden></div>
           <button class="toggle own-toggle" id="own-engine" data-own="engine" aria-pressed="false"
                   title="Off: this layer follows the instrument's sample and granular knobs. On: it has its own (playback mode, engine, speed, formant, tune, X-fade, grain settings).">Own settings</button>
@@ -75,6 +74,7 @@
           <line id="w-play" y1="0" y2="200" stroke="#fff" vector-effect="non-scaling-stroke" opacity="0"/>
           <path id="w-heads" stroke="#fff" stroke-width="1.5" stroke-opacity=".9" vector-effect="non-scaling-stroke"/>
         </svg>
+        <span class="meta" id="sel-file-meta">44.1 kHz · 24-bit · 4.82 s</span>
         <span class="marker se" id="m-s">S</span><span class="marker se" id="m-e">E</span>
         <span class="marker lp" id="m-l1">L</span><span class="marker lp" id="m-l2">L</span>
         <span class="marker gr" id="m-g">Grain</span>
@@ -111,15 +111,15 @@
   </div>
 
   <div class="row2">
-    <section class="panel" aria-label="Granular engine">
+    <section class="panel" aria-label="Granular engine" id="granular-panel">
       <div class="ph"><h2 class="h">Granular</h2><button class="toggle" data-toggle="grn_freeze">Freeze</button></div>
-      <div class="well disp"><svg viewBox="0 0 260 64" preserveAspectRatio="none" role="img" aria-label="Grain cloud"><path id="g-wave" fill="#2A2D31"/><path id="g-cloud" stroke="var(--mod)" stroke-linecap="round" vector-effect="non-scaling-stroke"/><line id="g-pos" y1="0" y2="64" stroke="#ECE9E2" vector-effect="non-scaling-stroke"/></svg></div>
+      <div class="well disp"><svg viewBox="0 0 260 64" preserveAspectRatio="none" role="img" aria-label="Grain cloud"><title>Drag across for the position, up or down for the spray</title><path id="g-wave" fill="#2A2D31"/><path id="g-cloud" stroke="var(--mod)" stroke-linecap="round" vector-effect="non-scaling-stroke"/><line id="g-pos" y1="0" y2="64" stroke="#ECE9E2" vector-effect="non-scaling-stroke"/></svg></div>
       <div class="knobs five" data-knobs="grn_pos,grn_size,grn_density,grn_spray,grn_pitchrnd" data-color="mod"></div>
     </section>
 
     <section class="panel" aria-label="Filter">
       <div class="ph"><h2 class="h">Filter</h2><div class="seg mono" role="group" aria-label="Filter type" data-choice="flt_type"></div></div>
-      <div class="well disp"><button class="toggle own-mini" data-own="filter" aria-pressed="false" title="Off: this layer uses the instrument's filter. On: it has its own.">Layer</button><svg viewBox="0 0 260 64" preserveAspectRatio="none" role="img" aria-label="Filter response"><path d="M65 0 V64 M130 0 V64 M195 0 V64" stroke="#1E2124" vector-effect="non-scaling-stroke"/><path id="f-fill" fill="var(--acc)" fill-opacity=".14"/><path id="f-curve" fill="none" stroke="var(--acc)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div>
+      <div class="well disp"><div class="disp-bar"><span class="meta" id="f-read"></span><button class="toggle own-mini" data-own="filter" aria-pressed="false" title="Off: this layer uses the instrument's filter. On: it has its own.">Own</button></div><svg viewBox="0 0 260 64" preserveAspectRatio="none" role="img" aria-label="Filter response"><title>Drag across for the cutoff, up or down for the resonance. The bar at the bottom is Env Amt: drag its end</title><path d="M60.6 0 V64 M147.2 0 V64 M233.9 0 V64" stroke="#1E2124" vector-effect="non-scaling-stroke"/><path id="f-fill" fill="var(--acc)" fill-opacity=".14"/><path id="f-curve" fill="none" stroke="var(--acc)" stroke-width="2" vector-effect="non-scaling-stroke"/><path id="f-live" class="ghost" stroke="var(--acc)"/><path id="f-env" stroke="#5B6168" stroke-width="2" vector-effect="non-scaling-stroke"/><path id="f-envdot" class="grab small" stroke="#9AA0A6"/><path id="f-dot" class="grab" stroke="var(--acc)"/></svg></div>
       <div class="knobs" data-knobs="flt_cutoff,flt_reso,flt_drive,flt_envamt"></div>
     </section>
 
@@ -134,7 +134,7 @@
         </div>
         <button class="modtag acc" id="env-tag" data-keep-pop>Amp</button>
       </div>
-      <div class="well disp"><button class="toggle own-mini" data-own="envs" aria-pressed="false" title="Off: this layer uses the instrument's envelopes. On: it has its own Env 1–3.">Layer</button><svg viewBox="0 0 260 64" preserveAspectRatio="none" role="img" aria-label="Envelope shape"><path id="e-fill" fill-opacity=".14"/><path id="e-curve" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div>
+      <div class="well disp"><div class="disp-bar"><span class="meta" id="e-read"></span><button class="toggle own-mini" data-own="envs" aria-pressed="false" title="Off: this layer uses the instrument's envelopes. On: it has its own Env 1–3.">Own</button></div><svg viewBox="0 0 260 64" preserveAspectRatio="none" role="img" aria-label="Envelope shape"><title>Drag the dots: attack, decay and sustain, release</title><path id="e-fill" fill-opacity=".14"/><path id="e-curve" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/><path id="e-dots" class="grab"/><path id="e-live" class="grab live"/></svg></div>
       <div class="knobs" data-knobs="env1_attack,env1_decay,env1_sustain,env1_release" data-group="env1"></div>
       <div class="knobs" data-knobs="env2_attack,env2_decay,env2_sustain,env2_release" data-group="env2" hidden></div>
       <div class="knobs" data-knobs="env3_attack,env3_decay,env3_sustain,env3_release" data-group="env3" data-color="mod" hidden></div>
@@ -153,12 +153,15 @@
         <button class="modtag" id="lfo-dest" data-keep-pop>→ Grain Pos</button>
       </div>
       <div class="well disp">
-        <button class="toggle own-mini" data-own="lfos" aria-pressed="false" title="Off: this layer uses the instrument's LFOs. On: it has its own LFO 1–4 (the instrument's stay available as Common LFOs).">Layer</button>
-        <svg viewBox="0 0 260 64" preserveAspectRatio="none" role="img" aria-label="LFO waveform"><line x1="0" y1="32" x2="260" y2="32" stroke="#23262A" vector-effect="non-scaling-stroke"/><path id="l-curve" fill="none" stroke="var(--mod)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
-        <div class="seg mod shape-overlay" role="group" aria-label="LFO 1 shape" data-choice="lfo1_shape" data-icons="lfo" data-group="lfo1"></div>
-        <div class="seg mod shape-overlay" role="group" aria-label="LFO 2 shape" data-choice="lfo2_shape" data-icons="lfo" data-group="lfo2" hidden></div>
-        <div class="seg mod shape-overlay" role="group" aria-label="LFO 3 shape" data-choice="lfo3_shape" data-icons="lfo" data-group="lfo3" hidden></div>
-        <div class="seg mod shape-overlay" role="group" aria-label="LFO 4 shape" data-choice="lfo4_shape" data-icons="lfo" data-group="lfo4" hidden></div>
+        <div class="disp-bar shapes">
+          <div class="seg mod" role="group" aria-label="LFO 1 shape" data-choice="lfo1_shape" data-icons="lfo" data-group="lfo1"></div>
+          <div class="seg mod" role="group" aria-label="LFO 2 shape" data-choice="lfo2_shape" data-icons="lfo" data-group="lfo2" hidden></div>
+          <div class="seg mod" role="group" aria-label="LFO 3 shape" data-choice="lfo3_shape" data-icons="lfo" data-group="lfo3" hidden></div>
+          <div class="seg mod" role="group" aria-label="LFO 4 shape" data-choice="lfo4_shape" data-icons="lfo" data-group="lfo4" hidden></div>
+          <span class="meta" id="l-read" title="Time shown"></span>
+          <button class="toggle own-mini" data-own="lfos" aria-pressed="false" title="Off: this layer uses the instrument's LFOs. On: it has its own LFO 1–4 (the instrument's stay available as Common LFOs).">Own</button>
+        </div>
+        <svg viewBox="0 0 260 64" preserveAspectRatio="none" role="img" aria-label="LFO waveform"><title>Drag across for the rate, up or down for the depth</title><line x1="0" y1="32" x2="260" y2="32" stroke="#23262A" vector-effect="non-scaling-stroke"/><path id="l-curve" fill="none" stroke="var(--mod)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><path id="l-live" class="grab live"/></svg>
       </div>
       <div class="knobs" data-knobs="lfo1_rate,lfo1_depth,lfo1_phase,lfo1_fade" data-color="mod" data-group="lfo1"></div>
       <div class="knobs" data-knobs="lfo2_rate,lfo2_depth,lfo2_phase,lfo2_fade" data-color="mod" data-group="lfo2" hidden></div>

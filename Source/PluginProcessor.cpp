@@ -113,8 +113,9 @@ void MtyaSamplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
     // Simple peak meters with fall-off, read by the editor
     const auto n = main.getNumSamples();
-    meterL.store (juce::jmax (main.getMagnitude (0, 0, n), meterL.load() * 0.9f));
-    meterR.store (juce::jmax (main.getMagnitude (main.getNumChannels() > 1 ? 1 : 0, 0, n), meterR.load() * 0.9f));
+    const auto fall = std::exp ((float) -n / (0.12f * (float) getSampleRate()));   // the same speed at every buffer size
+    meterL.store (juce::jmax (main.getMagnitude (0, 0, n), meterL.load() * fall));
+    meterR.store (juce::jmax (main.getMagnitude (main.getNumChannels() > 1 ? 1 : 0, 0, n), meterR.load() * fall));
     cpuLoad.store ((float) loadMeasurer.getLoadAsProportion());
 }
 

@@ -195,6 +195,8 @@ export async function createBridge() {
     window.__JUCE__.backend.addEventListener('preset', (p) => presetEv.emit(p));
   } else {
     const { MockRecorder } = await import('./mock-recorder.js');
+    const { mockNote } = await import('./mock-live.js');
+    const { DEFAULT_ROUTES } = await import('./modmatrix.js');
     mockRec = new MockRecorder();
     mockRec.on('state', (st) => recStateEv.emit(st));
     mockRec.on('take', (t) => recTakeEv.emit(t));
@@ -202,15 +204,18 @@ export async function createBridge() {
     // pretend 4.8 s sample in every layer that covers the note and velocity, like real voices.
     let t = 0;
     setInterval(() => {
-      t += 0.1;
+      t += 0.04;
       const now = performance.now();
       const playheads = [];
       for (const [note, { start, vel }] of mockHeld)
         for (const l of instrument?.layers || [])
           if (note >= l.lo && note <= l.hi && vel >= l.vlo && vel <= l.vhi) playheads.push([l.id, 0, Math.min(1, (now - start) / 4800)]);
-      if (mockResample) resampled += 0.08;
-      meterEv.emit({ memory: 212.4, gaps: 0, resampling: mockResample ? resampled : -1, l: 0.55 + 0.1 * Math.sin(t), r: 0.5 + 0.1 * Math.cos(t * 1.3), voices: 6, cpu: 4.1, playheads });
-    }, 80);
+      if (mockResample) resampled += 0.033;
+      const newest = [...mockHeld.values()].pop(), first = newest && playheads.length ? playheads[playheads.length - 1][0] : null;
+      const live = mockNote((id) => params.get(id).getValue(), instrument?.modRoutes ?? DEFAULT_ROUTES, first, newest ? (now - newest.start) / 1000 : 0);
+      if (first === null) delete live.note;
+      meterEv.emit({ memory: 212.4, gaps: 0, resampling: mockResample ? resampled : -1, l: 0.55 + 0.1 * Math.sin(t), r: 0.5 + 0.1 * Math.cos(t * 1.3), voices: 6, cpu: 4.1, playheads, keys: [...mockHeld.keys()], ...live });
+    }, 33);
   }
 
   // ---------- preview-mode presets (localStorage), same results as Source/PresetManager ----------
@@ -320,7 +325,7 @@ export async function createBridge() {
         return { b: mockCompare.b };
       }
       case 'peaks': return { ok: false, meta: 'Preview: no audio files' };
-      case 'about': return { version: '0.1.0', format: 'Browser preview' };
+      case 'about': return { version: '0.2.0', format: 'Browser preview' };
       default: return { ok: false, reason: 'preview' };
     }
   }

@@ -20,7 +20,7 @@ export function setupAbout(bridge) {
       head.innerHTML = LOGO;
       head.append(h('div', {},
         h('div', { class: 'about-name' }, 'mtya', h('b', {}, 'Sampler')),
-        h('div', { class: 'meta' }, `Version ${info.version || '0.1.0'}${info.format ? ' · ' + info.format : ''}`)));
+        h('div', { class: 'meta' }, `Version ${info.version || '0.2.0'}${info.format ? ' · ' + info.format : ''}`)));
       const links = h('div', { class: 'about-links' }, LINKS.map(([label, text, url]) =>
         h('button', { class: 'about-link', onclick: () => bridge.openUrl(url), title: url },
           h('span', { class: 'meta' }, label), h('b', {}, text))));

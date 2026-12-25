@@ -23,10 +23,10 @@ A VST3 + CLAP **sampler instrument** with sound-design features and a serious mu
   - `Source/VoiceFilter.h`: the analogue-style filters (nonlinear ladder, saturating SVF and comb, 2× oversampled).
   - `Source/FxChain.*`: the six effects (saturate, bitcrush, chorus, delay, reverb, tape) in the instrument's order.
   - `Source/PresetManager.*`, `Source/SampleTools.*`: presets, and the sample commands (import, auto-map, fill gaps, detect root, peaks…).
-  - `tests/EngineTests.cpp` (`mtyaEngineTests`, 107 checks), `tests/LibraryTests.cpp` (`mtyaLibraryTests`: streaming, imports, slices, loops, tempo, MPE, tuning, mixer; an argument such as `streaming` runs one part) and `tests/PluginTests.cpp` (`mtyaPluginTests`: the real processor with buses and saved state). Run all three after engine changes.
+  - `tests/EngineTests.cpp` (`mtyaEngineTests`, 112 checks), `tests/LibraryTests.cpp` (`mtyaLibraryTests`: streaming, imports, slices, loops, tempo, MPE, tuning, mixer; an argument such as `streaming` runs one part) and `tests/PluginTests.cpp` (`mtyaPluginTests`: the real processor with buses and saved state). Run all three after engine changes.
   - How each layer field and playback mode behaves is written down in `docs/ui-spec.md` (Instrument JSON).
 - **Create page (sample-recording assistant): done.**
-  - UI: `ui/js/create.js` and `ui/js/plan.js`, with a browser preview engine in `ui/js/mock-recorder.js`.
+  - UI: `ui/js/create.js` and `ui/js/plan.js`, with a browser preview engine in `ui/js/mock-recorder.js`, and simulated note data for the moving marks in `ui/js/mock-live.js`.
   - Engine: `Source/SampleRecorder.*`. It was compiled and run on Linux in a test program that simulated a full session; the takes saved, trimmed and normalized correctly, and an empty take was retried.
   - Not yet tried with a real audio input in a DAW.
 

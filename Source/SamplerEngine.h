@@ -88,6 +88,30 @@ public:
     static constexpr int maxPlayheads = 8;
     int getPlayheads (Playhead* out, int max) const noexcept;
 
+    // Message thread: what the newest note is doing, for the editor's moving marks. The knob values are
+    // those the note hears, modulation included, in the units of params.json.
+    struct LiveNote
+    {
+        enum Knob { cutoff, reso, drive, grainPos, grainSize, grainDensity, grainSpray, grainPitchRnd, tune, numKnobs };
+        static constexpr const char* knobIds[] = { "flt_cutoff", "flt_reso", "flt_drive", "grn_pos", "grn_size",
+                                                   "grn_density", "grn_spray", "grn_pitchrnd", "tune" };
+        bool playing = false, keyDown = false;
+        juce::int64 layerId = 0;
+        float seconds = 0;                                          // since the note started
+        std::array<float, 3> env {};                                // Env 1-3, 0 to 1
+        std::array<float, 4> lfo {}, lfoCycles {};                  // LFO 1-4: value with depth and fade-in, cycles run
+        std::array<float, numKnobs> knob {};
+    };
+    LiveNote getLiveNote() const noexcept;
+    // Message thread: the keys held down now (one bit each, lowest key first) and the last one played, with its velocity
+    std::array<juce::uint32, 4> getKeysDown() const noexcept;
+    std::pair<int, int> getLastPlayed() const noexcept { const int p = shownLast.load (std::memory_order_relaxed); return { p & 0xff, p >> 8 }; }
+    // Message thread: how far modulation moves a parameter now ("param:<id>" routes), as a part of its range.
+    float getParamOffset (int index) const noexcept
+    {
+        return index >= 0 && index < (int) params.size() ? shownOffset[(size_t) index].load (std::memory_order_relaxed) : 0.0f;
+    }
+
     // Any thread: where an RR group's counter is (for the inspector's Position readout).
     int rrPosition (int group) const noexcept { return group >= 0 && group < maxRRGroups ? rrShown[(size_t) group].load (std::memory_order_relaxed) : 0; }
 
@@ -161,6 +185,7 @@ private:
         float pitchMod = 0, volumeMod = 1, panModL = 1, panModR = 1, startMod = 0;
         float grainSizeMul = 1, grainDensityMul = 1, grainSpray = 0, grainPosOffset = 0, grainPitchRnd = 0;
         mtya::VoiceFilter filter;
+        std::array<float, LiveNote::numKnobs> shown {};   // the knobs with this note's modulation (LiveNote)
         float cutoffOct = 0, resoSmoothed = 0;   // the knobs' values, smoothed (~10 ms) so jumps don't click
         bool filterFresh = true;
 
@@ -284,6 +309,17 @@ private:
     std::array<std::atomic<int>, maxPlayheads> phVariation {};
     std::array<std::atomic<float>, maxPlayheads> phPosition {};
     std::atomic<int> phCount { 0 };
+    // The newest note, published the same way
+    void publishLiveNote (const Voice*) noexcept;
+    std::atomic<bool> livePlaying { false }, liveKeyDown { false };
+    std::atomic<juce::int64> liveLayer { 0 };
+    std::atomic<float> liveSeconds { 0 };
+    std::array<std::atomic<float>, 3> liveEnv {};
+    std::array<std::atomic<float>, 4> liveLfo {}, liveLfoCycles {};
+    std::array<std::atomic<float>, LiveNote::numKnobs> liveKnob {};
+    std::array<std::atomic<juce::uint32>, 4> shownKeys {};
+    std::atomic<int> shownLast { 0 };                    // note + 256 x velocity; 0 = none yet
+    std::unique_ptr<std::atomic<float>[]> shownOffset;   // paramOffset, for the message thread
     double samplesSinceNoteOn = 0;
     bool idleResetDone = true, wasPlaying = false;
 

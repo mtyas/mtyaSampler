@@ -9,12 +9,23 @@ function appGeometry() {
   return { app, r, scale: r.width / app.offsetWidth || 1 };
 }
 
+// Escape closes the topmost open popover or dialog
+const open = [];
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !open.length) return;
+  e.stopPropagation();
+  open[open.length - 1]();
+}, true);
+function onEscape(close) {
+  open.push(close);
+  return () => { const i = open.indexOf(close); if (i >= 0) open.splice(i, 1); };
+}
+
 function onOutside(el, close) {
   const down = (e) => { if (!el.contains(e.target) && !e.target.closest('[data-keep-pop]')) close(); };
-  const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   setTimeout(() => document.addEventListener('pointerdown', down, true), 0);
-  document.addEventListener('keydown', key, true);
-  return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key, true); };
+  const release = onEscape(close);
+  return () => { document.removeEventListener('pointerdown', down, true); release(); };
 }
 
 // Opens a popover under (or above, if there's no room) `anchor`. `build(body, api)` fills it.
@@ -67,15 +78,11 @@ export function modal(title, build, { width = 720 } = {}) {
   const api = {
     el: box,
     body: back.querySelector('.pop-body'),
-    close() { detach(); back.remove(); }
+    close() { release(); back.remove(); }
   };
   back.querySelector('.pop-x').onclick = () => api.close();
   back.addEventListener('pointerdown', (e) => { if (e.target === back) api.close(); });
-  const detach = onOutside(box, () => {});   // Escape only; clicks on the backdrop are handled above
-  const key = (e) => { if (e.key === 'Escape') api.close(); };
-  document.addEventListener('keydown', key);
-  const close = api.close;
-  api.close = () => { document.removeEventListener('keydown', key); close(); };
+  const release = onEscape(() => api.close());
   build(api.body, api);
   const first = box.querySelector('input,button:not(.pop-x),select');
   if (first) first.focus();

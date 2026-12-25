@@ -9,10 +9,10 @@ Three pages in one fixed 1280×920 window, which scales to the plugin window. Sc
 | Header | Logo, page switch (Main / Layers), preset name with previous/next, Browse, Save, voice count, CPU, master slider, output meter | `master_vol`; commands `presetPrev/Next/Browse/Save`; `meters` event |
 | Sample editor | Selected layer's sample name, RR picker, playback-mode switch, waveform with draggable start/end (S/E) and loop (L) markers, slice lines or grain window depending on mode; Start/End/Loop In/Loop Out knobs (the selected sample's own points, `js/regions.js`), X-Fade, Tune, Fine; Root, Auto S/E, Snap 0×, Normalize | instrument JSON (sample points), `play_mode`, `loop_xfade`, `tune`, `fine`, `grn_pos` |
 | Layers (compact) | Scrolling list of every layer (number, name, key/velocity range, RR count, mute, solo), Mapping button → Layers page, Add layer | instrument JSON |
-| Granular | Freeze, grain-cloud display, Size, Density, Spray, Pitch Rnd | `grn_*` |
-| Filter | Type switch (LP24, LP12, BP, HP, Comb), live response curve, Cutoff, Reso, Drive, Env Amt | `flt_*` |
-| Env | Tabs Amp / Filter / Mod, live ADSR shape, A D S R knobs per tab | `env1_*`, `env2_*`, `env3_*` |
-| LFO | Tabs 1–4, shape buttons in the display, live waveform, destination tag, Rate, Depth, Phase, Fade In | `lfo1_*` … `lfo4_*` |
+| Granular | Freeze, grain-cloud display (drag: position across, spray up; faint outside Granular mode), Size, Density, Spray, Pitch Rnd | `grn_*` |
+| Filter | Type switch (LP24, LP12, BP, HP, Comb), live response curve (drag: cutoff across, resonance up; the bar at the bottom is Env Amt), Cutoff, Reso, Drive, Env Amt | `flt_*` |
+| Env | Tabs Amp / Filter / Mod, live ADSR shape with straight lines, as the engine plays them (drag the dots; the flat part is the sustain), A D S R knobs per tab | `env1_*`, `env2_*`, `env3_*` |
+| LFO | Tabs 1–4, shape buttons in the display's bar, live waveform from the start of a note (drag: rate across, depth up), destination tag, Rate, Depth, Phase, Fade In | `lfo1_*` … `lfo4_*` |
 | FX chain | Saturate, Bitcrush, Chorus, Delay, Reverb: on/off button plus a draggable amount bar | `fx_*` |
 | Macros | Texture, Motion, Space, Grit | `macro1..4` |
 | Keyboard | Pitch and mod wheels, last note, octave −/+, 4-octave keyboard (also the computer keys A–K), zone bar showing the selected layer's key range and root | native `noteOn/noteOff/wheel` |
@@ -46,7 +46,8 @@ File names follow `<Session>_<Note>_<vel>_rr<n>.wav`, for example `My_Guitar_Ds2
 
 ## Controls (ui/js/controls.js)
 
-- **Knob:** drag up/down; Shift for fine; mouse wheel; double-click resets to the default; arrow keys, Home and End when focused. It has `role="slider"` with value text.
+- **Knob:** drag up/down; Shift for fine; mouse wheel; double-click resets to the default; arrow keys, Home and End when focused. It has `role="slider"` with value text. Click the value to type one (`parseValue` in `controls.js`); right-click opens `openControl` (`modmatrix.js`): value, default, modulation. Outer arc = where the routes can take it (`setReach`), dot = where the newest note has it (`setLive`).
+- **Display** (`.disp`, 96 px): a 22 px bar (read-out left, buttons right) and the curve, draggable (`draggable` in `displays.js`). Nothing sits on top of a curve.
 - **Horizontal slider:** click or drag; the same keys, wheel and reset as the knob.
 - **Segmented switch:** one button per choice, with `aria-pressed`.
 - **Toggle:** a button with `aria-pressed`.
@@ -105,11 +106,12 @@ In the browser preview, `bridge.js` keeps presets in localStorage; the other com
 
 Events (C++ → JS):
 - `instrumentChanged`: the instrument JSON.
-- `meters`: `{ l, r, voices, cpu, samples, missing }`, 30 per second. `samples` and `missing` count the loaded and not-found sample files in the current instrument.
+- `meters`: `{ l, r, voices, cpu, samples, missing }`, 30 per second while anything sounds, plays or records, 5 per second otherwise. `samples` and `missing` count the loaded and not-found sample files in the current instrument.
 - `recorderState`: `{ status, phase, take, total, saved, lastSaved, count, phaseTime, phaseLen, recSec, maxSec, inDb, clip, voiceInUi, voicePack, peaks[] }`, 30 per second.
 - `recorderTake`: `{ index, file, path, lengthSec, peakDb, clipped, empty, skipped, peaks[], error? }`, once per take.
 - `preset`: `{ name, category, path }` when a preset is loaded, saved or reset.
 - `meters` also carries `rr` (`{ layerId: next round-robin position }`), `previewing`, and `playheads`: `[[layerId, variation, position 0–1], …]` for up to 8 playing notes, newest first (the waveform draws those of the shown sample); `memory` (MB of paged samples in memory), `gaps` (blocks where the disk was too slow) and `resampling` (seconds, −1 = off).
+- For the moving marks, `meters` also has `note` (the newest note, absent when nothing plays): `{ layer, down, seconds, env: [3], lfo: [4], cycles: [4], knobs: { paramId: value with modulation } }`; `offsets`: `{ paramId: part of its range that "param:" routes move it now }`; `keys`: the MIDI notes held down; `last`: `[note, velocity]`. The preview makes the same with `ui/js/mock-live.js`.
 
 Parameters use JUCE's relays. In JS, `getSliderState(id)`, `getToggleState(id)` and `getComboBoxState(id)` are wrapped by `bridge.param(id)`, which offers `getValue`, `setValue`, `getNorm`, `setNorm`, `begin`, `end` and `onChange`.
 

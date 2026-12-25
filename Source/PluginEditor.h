@@ -52,6 +52,11 @@ private:
 
     juce::WebBrowserComponent browser;
 
+    // timerCallback: when the last live update went to the page, and what it showed
+    bool wasBusy = true;
+    int quietTicks = 0;
+    float lastMoved = 0;
+
     std::vector<std::unique_ptr<juce::WebSliderParameterAttachment>> sliderAttachments;
     std::vector<std::unique_ptr<juce::WebToggleButtonParameterAttachment>> toggleAttachments;
     std::vector<std::unique_ptr<juce::WebComboBoxParameterAttachment>> comboAttachments;

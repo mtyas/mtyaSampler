@@ -842,6 +842,33 @@ int main()
         rig.off (60); rig.run (0.1);
         check (rig.engine->getPlayheads (heads, SamplerEngine::maxPlayheads) == 0, "and disappears when the note ends");
     }
+    {
+        // What the editor's moving marks show: the newest note's knobs with modulation, its envelopes and LFOs
+        Rig rig (instrument ({ layer (juce::String ("\"id\":7,\"lo\":0,\"hi\":127,\"root\":60,") + base + ",\"samples\":[" + path (s200) + "]") },
+                             R"(,"modRoutes":[{"source":"macro1","target":"cutoff","amount":50},{"source":"lfo1","target":"reso","amount":100},{"source":"macro1","target":"param:fx_reverb_mix","amount":30}])"));
+        rig.fp.set ("macro1", 100);
+        rig.fp.set ("flt_cutoff", 200);
+        rig.fp.set ("flt_envamt", 0);
+        rig.fp.set ("flt_reso", 10);
+        rig.fp.set ("lfo1_shape", 3);
+        rig.fp.set ("lfo1_rate", 1);
+        rig.fp.set ("lfo1_depth", 40);
+        rig.fp.set ("lfo1_phase", 0);
+        rig.fp.set ("lfo1_fade", 0);
+        rig.on (60); rig.run (0.25);
+        const auto n = rig.engine->getLiveNote();
+        using Live = SamplerEngine::LiveNote;
+        check (n.playing && n.keyDown && n.layerId == 7 && near (n.seconds, 0.25, 0.02) && near (n.lfo[0], 0.4, 0.001) && near (n.lfoCycles[0], 0.25, 0.02) && n.env[0] > 0.1f,
+               "the newest note's envelopes and LFOs are reported");
+        // Macro 1 at 100 % x 50 % of 6 octaves = 3 octaves up; LFO 1 at 40 % x 100 % = +40 % resonance
+        check (near (n.knob[Live::cutoff], 1600, 20) && near (n.knob[Live::reso], 50, 1),
+               "with its knobs as modulation leaves them (" + juce::String (n.knob[Live::cutoff], 0) + " Hz, " + juce::String (n.knob[Live::reso], 1) + " %)");
+        check (near (rig.engine->getParamOffset (rig.engine->indexOf ("fx_reverb_mix")), 0.3, 0.001) && near (rig.engine->getParamOffset (rig.engine->indexOf ("fx_delay_mix")), 0, 1e-6),
+               "and how far a macro moves an effect's knob");
+        check (rig.engine->getKeysDown()[1] == 1u << (60 - 32) && rig.engine->getKeysDown()[0] == 0 && rig.engine->getLastPlayed().first == 60, "the key held down is reported");
+        rig.off (60); rig.run (0.1);
+        check (! rig.engine->getLiveNote().playing && rig.engine->getKeysDown()[1] == 0, "until the note ends");
+    }
 
     std::cout << "Outputs and normalize" << std::endl;
     {

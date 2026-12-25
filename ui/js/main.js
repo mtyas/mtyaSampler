@@ -1,5 +1,5 @@
-import { createBridge, LAYER_GROUPS } from './bridge.js';
-import { knob, hslider, segmented, toggle, tabs, setAppScale } from './controls.js';
+import { createBridge, LAYER_GROUPS, toNorm } from './bridge.js';
+import { knob, hslider, segmented, toggle, tabs, setAppScale, setControlMenu, setLive } from './controls.js';
 import { setupDisplays } from './displays.js';
 import { setupLayers, noteName } from './layers.js';
 import { setupCreate } from './create.js';
@@ -47,23 +47,27 @@ async function boot() {
   // ---------- FX chain ----------
   setupFxChain(bridge);
 
-  // Speed only matters in Stretch and Formant modes, Formant only in Formant mode
-  {
-    const knobFor = (id) => [...document.querySelectorAll('#editor-knobs .knob')].find((k) => k.querySelector('.knob-dial')?.getAttribute('aria-label') === bridge.param(id).spec.name);
-    const mode = bridge.param('stretch_mode');
-    const dim = () => {
-      const m = mode.getValue();
-      knobFor('time_speed')?.classList.toggle('dim', m === 0);
-      knobFor('formant')?.classList.toggle('dim', m !== 2);
+  // Controls that do nothing with the present settings are drawn faintly, and say why
+  function dimUnused() {
+    const stretch = bridge.param('stretch_mode'), play = bridge.param('play_mode'), tempo = bridge.param('tempo_sync'), sync = bridge.param('fx_delay_sync');
+    const knobOf = (name) => [...document.querySelectorAll('#editor-knobs .knob')].find((k) => k.querySelector('.knob-dial').getAttribute('aria-label') === name);
+    const mark = (el, unused, why) => { if (el) { el.classList.toggle('dim', unused); if (unused) el.title = why; else el.removeAttribute('title'); } };
+    const update = () => {
+      const m = stretch.getValue(), loops = [1, 2].includes(play.getValue());
+      mark(knobOf('Playback Speed'), m === 0, 'Works in Stretch and Formant');
+      mark(knobOf('Formant Shift'), m !== 2, 'Works in Formant');
+      for (const name of ['Loop Start', 'Loop End', 'Loop Crossfade']) mark(knobOf(name), !loops, 'Works in Loop and Ping-pong');
+      mark(document.getElementById('granular-panel'), play.getValue() !== 4, 'Works in Granular (above the waveform)');
     };
-    mode.onChange(dim);
-    dim();
+    [stretch, play, tempo, sync].forEach((p) => p.onChange(update));
+    update();
   }
 
   // ---------- displays + tabs ----------
   const displays = setupDisplays(bridge);
   const modCtx = { layer: () => null };   // pointed at the selected layer once the Layers page exists
   const mod = setupModMatrix(bridge, modCtx);
+  setControlMenu(mod.openControl);
   tabs($('env-tabs'), 'env', (n) => { displays.setEnv(n); mod.setEnv(n); });
   tabs($('lfo-tabs'), 'lfo', (n) => { displays.setLfo(n); mod.setLfo(n); });
 
@@ -98,7 +102,7 @@ async function boot() {
     const WN = [0, 2, 4, 5, 7, 9, 11], whites = 29, bw = 100 / whites;
     const make = (n, cls, style, label) => {
       const b = document.createElement('button');
-      b.className = cls; b.setAttribute('aria-label', noteName(n));
+      b.className = cls; b.dataset.note = n; b.setAttribute('aria-label', noteName(n));
       if (style) b.setAttribute('style', style);
       if (label) b.textContent = label;
       b.addEventListener('pointerdown', (e) => { try { b.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } press(n, b); });
@@ -163,9 +167,14 @@ async function boot() {
   wheel($('mod-wheel'), 'mod', false);
 
   // ---------- meters + stats ----------
+  let lastShown = '';
   bridge.onMeters((m) => {
-    $('meter-l').style.height = Math.round((m.l ?? 0) * 100) + '%';
-    $('meter-r').style.height = Math.round((m.r ?? 0) * 100) + '%';
+    const level = (x) => Math.round(x > 0 ? Math.max(0, Math.min(1, 1 + 20 * Math.log10(x) / 48)) * 100 : 0) + '%';   // bottom = -48 dB, top = 0 dB
+    $('meter-l').style.height = level(m.l); $('meter-r').style.height = level(m.r);
+    $('meter-l').classList.toggle('over', m.l >= 1); $('meter-r').classList.toggle('over', m.r >= 1);
+    // Keys played from the host or a MIDI keyboard
+    if (m.keys) keys.querySelectorAll('button').forEach((b) => b.classList.toggle('played', m.keys.includes(+b.dataset.note)));
+    if (m.last && String(m.last) !== lastShown) { lastShown = String(m.last); $('last-note').textContent = `${noteName(m.last[0])} · v${m.last[1]}`; }
     if (m.voices !== undefined) $('stat-voices').textContent = String(m.voices).padStart(2, '0') + ' / 96';
     if (m.cpu !== undefined) $('stat-cpu').textContent = m.cpu.toFixed(1) + '%';
   });
@@ -231,6 +240,27 @@ async function boot() {
   regions = setupRegions(bridge, ui, displays);
   regions.load(layers.current());
   setupTools(bridge, ui, regions, layers);
+  dimUnused();
+
+  // The newest note on the knobs (dots) and in the filter, envelope and LFO pictures
+  const groupOf = {};
+  for (const [g, ids] of Object.entries(LAYER_GROUPS)) ids.forEach((id) => { groupOf[id] = g; });
+  const floats = bridge.spec.params.filter((p) => p.type === 'float');
+  bridge.onMeters((m) => {
+    if (currentPage !== 'main') return;
+    const note = m.note || null, offsets = m.offsets || {}, shown = layers.current();
+    const own = (l, g) => !!(l && l[g] && l[g].own);
+    const playing = note && bridge.getInstrument().layers.find((l) => l.id === note.layer);
+    // Does the note go by the settings on screen?
+    const uses = (g) => !!playing && (own(shown, g) ? shown.id === playing.id : !own(playing, g));
+    for (const s of floats) {
+      const g = groupOf[s.id];
+      if (note && s.id in note.knobs && uses(g)) setLive(s.id, toNorm(s, note.knobs[s.id] - (s.id === 'tune' ? bridge.param('fine').getValue() / 100 : 0)));
+      else if (s.id in offsets && !(g && own(shown, g))) setLive(s.id, bridge.param(s.id).getNorm() + offsets[s.id]);
+      else setLive(s.id, null);
+    }
+    displays.drawNote(playing ? note : null, uses);
+  });
 
   // Playheads: the notes playing the sample shown in the editor
   bridge.onMeters((m) => {
