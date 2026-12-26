@@ -12,7 +12,7 @@ export function setupPresets(bridge, ui) {
   const show = (p) => {
     current = { ...current, ...p };
     nameEl.textContent = current.name || 'Untitled';
-    subEl.textContent = current.category || (current.path ? 'User' : 'Default sound');
+    subEl.textContent = current.category || (current.path ? 'User' : 'New sound');
   };
   bridge.onPreset(show);
   bridge.command('presetCurrent').then((p) => { if (p && p.name !== undefined) show(p); });

@@ -71,6 +71,7 @@ namespace SampleTools
     // Edits on the instrument JSON (a DynamicObject with "layers"). They return a short message.
     juce::String autoMap (juce::var& instrument);                  // re-derive root, keys and velocities from sample names
     juce::String fillGaps (juce::var& instrument);                 // close key gaps between neighbouring zones
+    juce::String audioWildcard();   // for file dialogs
     juce::String importFiles (juce::var& instrument, const juce::Array<juce::File>& files, const juce::String& group);
 
     juce::Array<juce::File> audioFilesIn (const juce::File& folder);

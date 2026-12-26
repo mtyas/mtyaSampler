@@ -10,6 +10,7 @@ A VST3 + CLAP **sampler instrument** with sound-design features and a serious mu
   - `js/modmatrix.js`: target popovers on the Env/LFO tags and under each macro, plus the full matrix dialog.
   - `js/fxchain.js`: FX slots (drag to reorder, pencil = settings popover).
   - `js/tools.js`: find loop, slices, tempo, group mixer, settings, import/export, Rec output.
+  - `js/importer.js`: the Import button, what an empty sound shows, and dropped files and folders.
   - `js/history.js`: undo/redo for everything on the page (steps hold only what changed) and the A/B button. Knob moves reach it through `bridge.onEdit`, instrument changes through `onInstrument`. Delay a write with `bridge.delayed`, never with your own timer, so that Undo can finish it first.
   - `js/presets.js`: preset header, browser and Save dialog. `js/overlay.js`: shared popover/modal helpers.
 - **C++: builds on macOS** (VST3, CLAP, Standalone; `cmake --preset mac`). **Not yet built on Windows.** The first Windows job is to build it, load it in a DAW, and fix whatever the Windows build turns up.
@@ -125,5 +126,6 @@ A VST3 + CLAP **sampler instrument** with sound-design features and a serious mu
 - **Debug assert on startup:** probably `params.json` isn't embedded or isn't valid JSON (jassert in `ParameterSpec::load`).
 - **Keep `ui/js/juce/` out of git.** CMake copies it from JUCE on every configure.
 - **The plugin's MIDI output carries only the Create page's auto-sampling notes.** `processBlock` clears the MIDI buffer before the recorder writes to it, so incoming MIDI is never echoed back to the host.
-- **Dropped files arrive as base64** over the bridge (a WebView can't give the page real file paths), capped at 200 MB per file; Import folder… is better for big libraries.
+- **Dropped files arrive as base64** over the bridge, one file at a time (a WebView can't give the page real file paths), capped at 200 MB per file; Import → Folder of samples… is better for big libraries.
+- **It starts empty** (`presets.init` in the processor's constructor). `ui/demo-layers.json` is only for the browser preview and the tests.
 - **A popover or modal must be inside `#app`** (overlay.js does this) so it scales with the window.

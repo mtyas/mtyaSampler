@@ -31,7 +31,7 @@ namespace
 
     bool isAudioFile (const juce::File& f)
     {
-        return f.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3");
+        return f.hasFileExtension ("wav;wave;bwf;aif;aiff;flac;ogg;mp3");
     }
 }
 

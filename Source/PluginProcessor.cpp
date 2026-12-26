@@ -19,7 +19,7 @@ MtyaSamplerProcessor::MtyaSamplerProcessor()
     masterVol = apvts.getRawParameterValue ("master_vol");
     // After session normalize rewrites the takes, rebuild the instrument so the new audio is used
     recorder.onFilesRewritten = [this] { setInstrumentJson (getInstrumentJson(), false); };
-    setInstrumentJson (UiResources::getText ("demo-layers.json"), false);
+    presets.init ("Init");   // empty: no layers, no effects, filter open
 }
 
 bool MtyaSamplerProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const

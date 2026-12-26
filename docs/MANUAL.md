@@ -288,7 +288,7 @@ An instrument is made of **layers**. Each layer is one or more samples that play
   - **Fill gaps** stretches neighbouring zones so no keys are left silent.
   - **Mixer** has a channel for each layer **group**: volume, pan, output, mute and solo. Useful for the mic positions of a multi-mic instrument. It's saved with the instrument.
   - **Auto-map by name** reads the note and dynamic from the sample names and lays the zones out for you.
-- **All Layers:** a table of every layer, with mute and solo. **Import folder…**, **Add**, **Duplicate** and **Delete** are above it.
+- **All Layers:** a table of every layer, with mute and solo. **Export kit…**, **Add samples…**, **Empty layer**, **Duplicate** and **Delete** are above it.
 - **Round Robin:** the selected layer's variations. **Audition next** plays the next one.
 - **Velocity Curve:** Lin, Soft, Hard or Fixed, for the whole instrument.
 
@@ -304,7 +304,7 @@ The **inspector** on the right edits the selected layer:
 
 ## Bringing in samples
 
-- **Import instrument…** (Layers page) opens instruments made for other samplers as layers:
+- **Import → Instrument or kit…** (top bar) opens instruments made for other samplers as layers:
 
   | File | What comes along |
   |---|---|
@@ -313,11 +313,18 @@ The **inspector** on the right edits the selected layer:
   | **SoundFont 2** (`.sf2`) | Keys, velocities, tuning, loops, amp envelope, filter. Its samples are saved as WAV files. |
 
   A file with several sounds asks which one you want. The message at the end says what was missing or not supported. Unpacked samples go to `Documents/mtyaSampler/Samples/Imported`; an SFZ or `.dspreset` keeps using its own sample files, so leave them where they are.
-- **Export kit…** saves the current sound with copies of all its samples in one `.mtyakit` file, to share or archive. **Import instrument…** opens it again on any computer.
+- **Export kit…** saves the current sound with copies of all its samples in one `.mtyakit` file, to share or archive. **Import → Instrument or kit…**, or dropping it on the window, opens it again on any computer.
 - **Rec output** (Main page, under the layer list) records what mtyaSampler plays, effects included, from the first sound until you press it again. The recording becomes a new layer that plays solo, with its root on C3: switch the others back on with its **S** button. Files go to `Documents/mtyaSampler/Samples/Resampled`.
 
-- **Import folder…** (Layers page): pick a folder, and every audio file in it (WAV, AIFF, FLAC, OGG or MP3) becomes layers, mapped by name, with start and end points found automatically (for folders of up to 300 files; use **Auto S/E → Every sample** for bigger ones).
-- **Drag and drop:** drop audio files anywhere on the window. They're copied to `Documents/mtyaSampler/Samples/Dropped` and mapped the same way.
+A new instance starts empty, and the empty window offers every way in:
+
+![The empty start](screenshots/start.png)
+
+![The Import menu](screenshots/import.png)
+
+- **Import → Samples…** (top bar): pick one or more audio files. A single file without a note in its name goes over the whole keyboard, with C3 as its root; several without note names go on one key each, from C1 up, as a drum kit does.
+- **Import → Folder of samples…**: pick a folder, and every audio file in it (WAV, AIFF, FLAC, OGG or MP3) becomes layers, mapped by name, with start and end points found automatically (for folders of up to 300 files; use **Auto S/E → Every sample** for bigger ones).
+- **Drag and drop:** drop audio files, whole folders, a SoundFont or a kit anywhere on the window. They're copied to `Documents/mtyaSampler/Samples/Dropped` and mapped the same way. Files over 200 MB have to come in with the **Import** button.
 - **Naming:** the mapper understands names such as:
   - `Piano_C3_mf_rr2.wav`
   - `Bass-F#1-ff.wav`

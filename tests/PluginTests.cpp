@@ -3,6 +3,7 @@
 
 #include "../Source/PluginProcessor.h"
 #include "../Source/SampleTools.h"
+#include "../Source/UiResources.h"
 #include <iostream>
 
 namespace
@@ -48,10 +49,44 @@ int main()
 
     p.prepareToPlay (48000, 256);
     juce::AudioBuffer<float> buffer (juce::jmax (p.getTotalNumInputChannels(), p.getTotalNumOutputChannels()), 256);
+    check (juce::JSON::parse (p.getInstrumentJson())["layers"].size() == 0 && p.presets.name == "Init", "it starts empty: no layers, no samples");
+    check (play (p, buffer, 0.2) == 0.0f, "and silent");
+    p.setInstrumentJson (UiResources::getText ("demo-layers.json"), false);
     juce::Thread::sleep (300);   // the loader thread builds the demo instrument
 
     const auto peak = play (p, buffer, 0.5);
     check (peak > 0.01f && std::isfinite (peak), "the demo instrument plays through engine, FX and master (peak " + juce::String (peak, 3) + ")");
+
+    // Importing files
+    {
+        const auto dir = juce::File::createTempFile ("import");
+        dir.createDirectory();
+        const auto write = [&dir] (const juce::String& name)
+        {
+            juce::AudioBuffer<float> b (1, 4800);
+            for (int i = 0; i < 4800; ++i) b.setSample (0, i, 0.5f * std::sin ((float) i * 0.05f));
+            const auto f = dir.getChildFile (name);
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), 48000, 1, 16, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, 4800);
+            return f;
+        };
+        const auto start = [] { return juce::JSON::parse (R"({"version":1,"layers":[]})"); };
+        const auto vocal = write ("vocal.wav"), kick = write ("Kick.wav"), snare = write ("Snare.wav"), broken = dir.getChildFile ("broken.wav");
+        broken.replaceWithText ("no audio");
+        auto one = start();
+        SampleTools::importFiles (one, { vocal }, "Test");
+        check (one["layers"].size() == 1 && (int) one["layers"][0]["lo"] == 0 && (int) one["layers"][0]["hi"] == 127 && (int) one["layers"][0]["root"] == 60,
+               "one file without a note name plays over the whole keyboard");
+        auto kit = start();
+        SampleTools::importFiles (kit, { kick, snare, broken }, "Test");
+        check (kit["layers"].size() == 2 && (int) kit["layers"][0]["lo"] == 36 && (int) kit["layers"][1]["hi"] == 37, "several go on a key each, a broken one is left out");
+        SampleTools::importFiles (kit, { kick, vocal }, "Test");
+        check (kit["layers"].size() == 4 && (int) kit["layers"][2]["lo"] == 38, "and the next ones on the keys after them");
+        auto none = start();
+        check (SampleTools::importFiles (none, { broken }, "Test").startsWith ("Couldn't read") && none["layers"].size() == 0, "a broken file alone says so");
+        dir.deleteRecursively();
+    }
 
     // Route every layer to Bus 2: the main output goes quiet apart from effect tails
     auto inst = juce::JSON::parse (p.getInstrumentJson());

@@ -22,7 +22,7 @@ Three pages in one fixed 1280×920 window, which scales to the plugin window. Sc
 | Area | Contents |
 |---|---|
 | Key / velocity map | One box per layer on a grid of keys C0–B7 against velocity 0–127. Group filter. Click a box to select it, drag it to move, drag its edges to resize. Arrow keys nudge it. A keyboard strip shows the range (amber) and root (cyan). |
-| All layers table | #, name, group, keys, root, velocity, RR count, volume, pan, output, mute/solo. Add, Duplicate, Delete, Import folder. |
+| All layers table | #, name, group, keys, root, velocity, RR count, volume, pan, output, mute/solo. Add samples, Empty layer, Duplicate, Delete, Export kit. |
 | Round robin | Variations of the selected layer as mini waveforms with file names. "Audition next" follows the layer's RR mode and plays the root note. |
 | Velocity curve | Lin / Soft / Hard / Fixed, with an In → Out readout. Applies to the whole instrument. |
 | Inspector | Name (editable), previous/next. **MIDI mapping:** low/high key, root, key track, low/high velocity, key and velocity crossfade, plus *Learn key range* and *Detect root pitch*. **Round robin:** mode, group, position, reset. **Trigger:** note on / release / legato / first, release volume, release decay, velocity → volume. **Voice:** polyphony, choke group, steal mode, voice mode, glide, group. **Articulation & output:** keyswitch, articulation, output bus, volume, pan. |
@@ -82,7 +82,9 @@ Native functions (JS calls C++):
 | `presetShow` | name, category, path | show this preset's name again (undo went back to its sound) |
 | `compare` | `state`, `toggle` or `copy` | the A/B button: `{ b, message? }`, `b` = B is heard |
 | `importSamples` | — | folder chooser; every audio file becomes layers, mapped by name (async) |
-| `importDropped` | JSON `[{ name, data (base64) }]` | files dropped on the window, saved to `Samples/Dropped`, then imported the same way |
+| `importSampleFiles` | optional layer id | file chooser for one or more samples; with a layer id they become that layer's samples (async) |
+| `saveDropped` | name, data (base64) | saves one dropped file in `Samples/Dropped`, answers `{ path }` |
+| `importDropped` | JSON list of those paths, optional layer id | then imports them the same way |
 | `autoMap` / `fillGaps` | — | re-map layers from their file names / close key gaps between zones |
 | `learnRange` | layer id | waits up to 15 s for two notes, sets low/high key (async) |
 | `detectRoot` | layer id | YIN pitch detection on the layer's first sample → `root` |
