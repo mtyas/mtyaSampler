@@ -373,7 +373,7 @@ export async function createBridge() {
         return { b: mockCompare.b };
       }
       case 'peaks': return { ok: false, meta: 'Preview: no audio files' };
-      case 'about': return { version: '0.2.0', format: 'Browser preview' };
+      case 'about': return { version: '0.3.0', format: 'Browser preview' };
       default: return { ok: false, reason: 'preview' };
     }
   }
