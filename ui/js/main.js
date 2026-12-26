@@ -8,6 +8,7 @@ import { setupModMatrix } from './modmatrix.js';
 import { setupPresets } from './presets.js';
 import { setupAbout } from './about.js';
 import { setupRegions } from './regions.js';
+import { setupImport } from './importer.js';
 import { setupTools } from './tools.js';
 import { setupHistory } from './history.js';
 
@@ -192,11 +193,12 @@ async function boot() {
       return r;
     },
     // The selected layer changed (or its samples did): the sample editor follows it
-    layerChanged: (l) => { if (regions) regions.load(l); bridge.refreshEngineScope(); renderOwn(); if (mod) mod.refresh(); },
+    layerChanged: (l) => { if (regions) regions.load(l); if (importer) importer.renderEmpty(); bridge.refreshEngineScope(); renderOwn(); if (mod) mod.refresh(); },
     selectVariation: (i) => { if (regions) regions.select(i); },
     openEditor: () => showPage('main')
   };
   let regions = null;
+  let importer = null;
   let layers = null;   // set just below; the Layers page reports its first selection while it's being set up
 
   // ---------- per-layer settings: "Own settings" (sample + granular) and the Layer switches ----------
@@ -239,7 +241,9 @@ async function boot() {
   setupAbout(bridge);
   regions = setupRegions(bridge, ui, displays);
   regions.load(layers.current());
-  setupTools(bridge, ui, regions, layers);
+  const tools = setupTools(bridge, ui, regions, layers);
+  importer = setupImport(bridge, ui, { layers, tools, record: () => showPage('create') });
+  importer.renderEmpty();
   dimUnused();
 
   // The newest note on the knobs (dots) and in the filter, envelope and LFO pictures
@@ -283,39 +287,6 @@ async function boot() {
     else if (LAYER_COMMANDS.has(a)) ui.command(a, layers.current()?.id, regions.variation());
     else ui.command(a);
   }));
-
-  // ---------- drag audio files onto the window to import them ----------
-  const AUDIO = /\.(wav|aiff?|flac|ogg|mp3)$/i;
-  const zone = $('drop-zone');
-  let dragDepth = 0;
-  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
-  window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; zone.hidden = false; });
-  window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
-  window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; zone.hidden = true; } });
-  window.addEventListener('drop', async (e) => {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    dragDepth = 0; zone.hidden = true;
-    const files = [...e.dataTransfer.files].filter((f) => AUDIO.test(f.name));
-    if (!files.length && [...e.dataTransfer.files].some((f) => /\.(sfz|dspreset|dslibrary|sf2|mtyakit)$/i.test(f.name))) { toast('Use Import instrument on the Layers page for this file'); return; }
-    if (!files.length) { toast('Drop WAV, AIFF, FLAC, OGG or MP3 files'); return; }
-    if (!bridge.inPlugin) { toast('Dropping samples works inside the plugin'); return; }
-    const tooBig = files.find((f) => f.size > 200 * 1024 * 1024);
-    if (tooBig) { toast(`“${tooBig.name}” is over 200 MB: use Import folder instead`); return; }
-    toast(`Importing ${files.length} file${files.length === 1 ? '' : 's'}…`);
-    const read = (f) => new Promise((ok, fail) => {
-      const r = new FileReader();
-      r.onload = () => ok({ name: f.name, data: String(r.result).split(',')[1] || '' });
-      r.onerror = () => fail(r.error);
-      r.readAsDataURL(f);
-    });
-    try {
-      ui.command('importDropped', JSON.stringify(await Promise.all(files.map(read))));
-    } catch (err) {
-      toast('Couldn’t read the dropped files');
-      console.error(err);
-    }
-  });
 
   if (!bridge.inPlugin) console.info('mtyaSampler UI: browser preview mode (no plugin connected).');
 }

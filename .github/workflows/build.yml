@@ -119,3 +119,8 @@ jobs:
         with:
           files: dist/*.zip
           generate_release_notes: true
+          body: |
+            - **Fixed: dropping samples on the window** did nothing. Files and folders can now be dropped anywhere, or loaded from a clear Import menu.
+            - The sampler starts empty.
+            - **Preset browser**: favourites, last used, Random, rename and delete.
+            - Listed under mtyas in your DAW.

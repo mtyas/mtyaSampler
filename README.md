@@ -16,7 +16,7 @@ A free, open-source sampler instrument (VST3, CLAP and Standalone) for sound des
 - **Modulation:** three envelopes, four LFOs, four macros, mod wheel, aftertouch, velocity and key tracking, routed to any of 12 per-note targets or to any knob.
 - **FX chain:** saturate, bitcrush, chorus, delay (tempo sync, ping-pong), reverb and tape (wow, flutter, drive). Drag them into any order, with full settings for each.
 - **Multi-sample layers:** key and velocity zones with crossfades, round robin (cycle, random, no-repeat), release/legato/first-note triggers, choke groups, mono/legato with glide, keyswitches, and outputs to Bus 2–4.
-- **Sample tools:** import a folder or drop files, auto-map by name (`Piano_C3_mf_rr2.wav`), fill gaps, detect root pitch, learn key range, snap to zero crossings, non-destructive normalize.
+- **Sample tools:** import files or folders, or drop them on the window, auto-map by name (`Piano_C3_mf_rr2.wav`), fill gaps, detect root pitch, learn key range, snap to zero crossings, non-destructive normalize.
 - **Create page:** a recording assistant that announces each note, plays a reference tone, counts you in, records, trims and maps every take. It can also play a MIDI instrument on its own and record it.
 - **Pictures you can edit:** drag the filter curve, the envelopes, the LFO waves and the grain cloud. They show what the newest note is doing, and the knobs show how far modulation can take them and where it has them now. Click a value to type it; right-click a knob for its modulation.
 - **Presets** with categories, search and a browser.

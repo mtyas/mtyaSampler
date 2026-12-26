@@ -34,6 +34,7 @@
     <button class="icon-btn" aria-label="Next preset" data-action="presetNext"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M5 2 L10 7 L5 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn" data-action="presetBrowse">Browse</button>
     <button class="btn" data-action="presetSave">Save</button>
+    <button class="btn primary" id="import-btn" data-keep-pop title="Bring in samples, a folder or an instrument">Import</button>
     <button class="icon-btn" id="settings-btn" aria-label="Settings" title="Settings: quality, MPE, tuning, memory"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4 H9 M13 4 H14 M2 12 H3 M7 12 H14 M2 8 H5 M9 8 H14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="11" cy="4" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="5" cy="12" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   </div>
   <div class="stats">
@@ -75,6 +76,7 @@
           <path id="w-heads" stroke="#fff" stroke-width="1.5" stroke-opacity=".9" vector-effect="non-scaling-stroke"/>
         </svg>
         <span class="meta" id="sel-file-meta">44.1 kHz · 24-bit · 4.82 s</span>
+        <div class="empty-box" id="wave-empty" hidden></div>
         <span class="marker se" id="m-s">S</span><span class="marker se" id="m-e">E</span>
         <span class="marker lp" id="m-l1">L</span><span class="marker lp" id="m-l2">L</span>
         <span class="marker gr" id="m-g">Grain</span>
@@ -104,7 +106,7 @@
       </div>
       <div class="mlist" id="mini-layers"></div>
       <div style="display:flex;gap:6px;flex-shrink:0">
-        <button class="btn ghost" style="height:30px;flex:1;padding:0 6px" data-action="addLayer">+ Add layer or drop samples</button>
+        <button class="btn ghost" style="height:30px;flex:1;padding:0 6px" data-action="importSampleFiles">+ Add samples…</button>
         <button class="btn ghost resample" id="resample" style="height:30px" aria-pressed="false" title="Record what mtyaSampler plays, effects included, into a new layer"><i aria-hidden="true"></i><span>Rec output</span></button>
       </div>
     </section>
@@ -216,6 +218,7 @@
           <div class="vaxis" aria-hidden="true"><span>127</span><span>96</span><span>64</span><span>32</span><span>0</span></div>
           <div class="map-col">
             <div class="grid" id="grid"></div>
+            <div class="empty-box" id="map-empty" hidden></div>
             <div class="strip" id="strip" aria-hidden="true"></div>
             <div class="octs" id="octs" aria-hidden="true"></div>
           </div>
@@ -226,10 +229,9 @@
         <div class="ph">
           <h2 class="h">All Layers</h2>
           <div style="display:flex;gap:6px">
-            <button class="btn" style="height:22px" id="import-inst" title="SFZ, DecentSampler, SoundFont 2 or mtyaSampler kit">Import instrument…</button>
             <button class="btn" style="height:22px" id="export-kit" title="Save the sound and all its samples in one file">Export kit…</button>
-            <button class="btn" style="height:22px" data-action="importSamples">Import folder…</button>
-            <button class="btn" style="height:22px" data-action="addLayer">Add</button>
+            <button class="btn" style="height:22px" data-action="importSampleFiles">Add samples…</button>
+            <button class="btn" style="height:22px" data-action="addLayer" title="A layer without a sample, to fill later">Empty layer</button>
             <button class="btn" style="height:22px" data-action="duplicateLayer">Duplicate</button>
             <button class="btn" style="height:22px" data-action="deleteLayer">Delete</button>
           </div>
@@ -416,7 +418,7 @@
 </main>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<div class="drop-zone" id="drop-zone" hidden><div><b>Drop samples to import</b><span class="meta">They're copied to Documents/mtyaSampler/Samples/Dropped and mapped by name</span></div></div>
+<div class="drop-zone" id="drop-zone" hidden><div><b>Drop samples to import</b><span class="meta">Files, folders, SoundFonts or kits. Copied to Documents/mtyaSampler/Samples/Dropped and mapped by name</span></div></div>
 </div>
 </div>
 <script type="module" src="js/main.js"></script>

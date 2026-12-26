@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(mtyaSampler VERSION 0.2.0 LANGUAGES C CXX)
+project(mtyaSampler VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,8 +31,8 @@ FetchContent_MakeAvailable(clap_juce_extensions)
 # Plugin target
 # ---------------------------------------------------------------------------
 juce_add_plugin(mtyaSampler
-    COMPANY_NAME                 "mtya"
-    BUNDLE_ID                    "com.mtya.mtyasampler"
+    COMPANY_NAME                 "mtyas"
+    BUNDLE_ID                    "com.mtyas.mtyasampler"
     PLUGIN_MANUFACTURER_CODE     Mtya
     PLUGIN_CODE                  MtSm
     PRODUCT_NAME                 "mtyaSampler"
@@ -48,7 +48,7 @@ juce_add_plugin(mtyaSampler
     COPY_PLUGIN_AFTER_BUILD      FALSE)
 
 clap_juce_extensions_plugin(TARGET mtyaSampler
-    CLAP_ID       "com.mtya.mtyasampler"
+    CLAP_ID       "com.mtya.mtyasampler"   # hosts find the plugin in saved projects by this: never change it
     CLAP_FEATURES instrument sampler synthesizer stereo)
 
 target_sources(mtyaSampler PRIVATE

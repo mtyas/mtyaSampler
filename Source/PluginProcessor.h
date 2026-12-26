@@ -129,6 +129,7 @@ public:
 
     // Window size, remembered with the plugin state
     std::atomic<int> editorWidth { 0 }, editorHeight { 0 };
+    juce::File lastSampleFolder;   // where samples were chosen last
 
     // Read by the editor's timer for meters/stats.
     std::atomic<float> meterL { 0.0f }, meterR { 0.0f };

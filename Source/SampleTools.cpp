@@ -1,3 +1,4 @@
+#include <set>
 #include "SampleTools.h"
 #include "InstrumentMap.h"
 #include <map>
@@ -557,11 +558,14 @@ namespace SampleTools
         return info;
     }
 
+    static constexpr const char* audioExtensions = "wav;wave;bwf;aif;aiff;flac;ogg;mp3";
+    juce::String audioWildcard() { return "*." + juce::String (audioExtensions).replace (";", ";*."); }
+
     juce::Array<juce::File> audioFilesIn (const juce::File& folder)
     {
         juce::Array<juce::File> files;
         for (const auto& entry : juce::RangedDirectoryIterator (folder, true, "*", juce::File::findFiles))
-            if (entry.getFile().hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"))
+            if (entry.getFile().hasFileExtension (audioExtensions))
                 files.add (entry.getFile());
         files.sort();
         return files;
@@ -727,7 +731,15 @@ namespace SampleTools
         }
 
         int nextId = (int) (juce::Time::currentTimeMillis() % 1000000000);
-        int drumKey = 36;   // unpitched files (drums, one-shots) go on consecutive keys from C1
+        // Files without a note in the name go on consecutive keys from C1, as a drum kit does; one alone goes over the whole keyboard
+        std::set<int> taken;
+        for (const auto& l : layers)
+            if ((int) l["lo"] == (int) l["hi"])
+                taken.insert ((int) l["lo"]);
+        int drumKey = 35;
+        const auto nextDrumKey = [&] { do ++drumKey; while (drumKey < 127 && taken.count (drumKey) > 0); return juce::jmin (127, drumKey); };
+        const bool alone = files.size() == 1 && unpitched == 1;
+        int numRead = 0, numLayers = 0;
         std::vector<int> pitched;
         std::map<int, int> tierOf;
         for (auto& [key, list] : byZone)
@@ -740,12 +752,20 @@ namespace SampleTools
                 // Start/end found from the sound level (skipped for very large imports, which would take a while)
                 juce::var entry (f.getFullPathName());
                 if (files.size() <= 300)
-                    if (const auto audio = read (f); audio.ok())
-                        entry = withRegion (entry, findRegion (audio.buffer, audio.sampleRate));
+                {
+                    const auto audio = read (f);
+                    if (! audio.ok())
+                        continue;
+                    entry = withRegion (entry, findRegion (audio.buffer, audio.sampleRate));
+                }
                 samples.add (entry);
             }
+            if (samples.isEmpty())
+                continue;
+            numRead += samples.size();
+            ++numLayers;
             const bool hasNote = key.note >= 0;
-            const int root = hasNote ? key.note : juce::jmin (127, drumKey++);
+            const int root = hasNote ? key.note : alone ? 60 : nextDrumKey();
             auto name = list.front().second.getFileNameWithoutExtension();
             if (list.size() > 1)
                 name = name.upToLastOccurrenceOf ("_rr", false, true);
@@ -755,11 +775,19 @@ namespace SampleTools
                 pitched.push_back (layers.size() - 1);
                 tierOf[layers.size() - 1] = key.dynamic;
             }
+            else if (alone)
+            {
+                set (layers.getReference (layers.size() - 1), "lo", 0);
+                set (layers.getReference (layers.size() - 1), "hi", 127);
+            }
             else
                 set (layers.getReference (layers.size() - 1), "keyTrack", 0);
         }
+        if (numLayers == 0)
+            return files.size() == 1 ? "Couldn't read " + files[0].getFileName() : juce::String ("None of these files could be read as audio");
         spreadZones (layers, pitched, tierOf);
-        return "Imported " + juce::String (files.size()) + " file" + (files.size() == 1 ? "" : "s") + " into "
-               + juce::String ((int) byZone.size()) + " layer" + (byZone.size() == 1 ? "" : "s");
+        return "Imported " + juce::String (numRead) + " file" + (numRead == 1 ? "" : "s") + " into " + juce::String (numLayers) + " layer" + (numLayers == 1 ? "" : "s")
+               + (alone ? ", over the whole keyboard" : "")
+               + (numRead < files.size() ? " (" + juce::String (files.size() - numRead) + " could not be read)" : juce::String());
     }
 }
