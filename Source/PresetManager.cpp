@@ -2,6 +2,16 @@
 #include "PluginProcessor.h"
 #include "UiResources.h"
 
+/** Moves a file to the bin. On Linux, JUCE does so only if there is a bin, and an account that never threw anything away has none yet */
+static bool moveToBin(const juce::File& file)
+{
+   #if JUCE_LINUX
+    if (! juce::File("~/.Trash").isDirectory())
+        juce::File("~/.local/share/Trash/files").createDirectory();
+   #endif
+    return file.moveToTrash();
+}
+
 PresetManager::PresetManager (MtyaSamplerProcessor& p) : proc (p) {}
 
 juce::File PresetManager::folder()
@@ -204,7 +214,7 @@ juce::var PresetManager::remove (const juce::File& file)
 {
     if (! isOurs (file))
         return result (false, "Preset not found");
-    if (! file.moveToTrash())
+    if (! moveToBin(file))
         return result (false, "Couldn't move it to the bin");
     favourites.rename (keyOf (file), {});
     recent.rename (keyOf (file), {});
