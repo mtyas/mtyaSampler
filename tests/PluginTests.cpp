@@ -3,6 +3,7 @@
 
 #include "../Source/PluginProcessor.h"
 #include "../Source/SampleTools.h"
+#include "../Source/UiResources.h"
 #include <iostream>
 
 namespace
@@ -48,10 +49,44 @@ int main()
 
     p.prepareToPlay (48000, 256);
     juce::AudioBuffer<float> buffer (juce::jmax (p.getTotalNumInputChannels(), p.getTotalNumOutputChannels()), 256);
+    check (juce::JSON::parse (p.getInstrumentJson())["layers"].size() == 0 && p.presets.name == "Init", "it starts empty: no layers, no samples");
+    check (play (p, buffer, 0.2) == 0.0f, "and silent");
+    p.setInstrumentJson (UiResources::getText ("demo-layers.json"), false);
     juce::Thread::sleep (300);   // the loader thread builds the demo instrument
 
     const auto peak = play (p, buffer, 0.5);
     check (peak > 0.01f && std::isfinite (peak), "the demo instrument plays through engine, FX and master (peak " + juce::String (peak, 3) + ")");
+
+    // Importing files
+    {
+        const auto dir = juce::File::createTempFile ("import");
+        dir.createDirectory();
+        const auto write = [&dir] (const juce::String& name)
+        {
+            juce::AudioBuffer<float> b (1, 4800);
+            for (int i = 0; i < 4800; ++i) b.setSample (0, i, 0.5f * std::sin ((float) i * 0.05f));
+            const auto f = dir.getChildFile (name);
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), 48000, 1, 16, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, 4800);
+            return f;
+        };
+        const auto start = [] { return juce::JSON::parse (R"({"version":1,"layers":[]})"); };
+        const auto vocal = write ("vocal.wav"), kick = write ("Kick.wav"), snare = write ("Snare.wav"), broken = dir.getChildFile ("broken.wav");
+        broken.replaceWithText ("no audio");
+        auto one = start();
+        SampleTools::importFiles (one, { vocal }, "Test");
+        check (one["layers"].size() == 1 && (int) one["layers"][0]["lo"] == 0 && (int) one["layers"][0]["hi"] == 127 && (int) one["layers"][0]["root"] == 60,
+               "one file without a note name plays over the whole keyboard");
+        auto kit = start();
+        SampleTools::importFiles (kit, { kick, snare, broken }, "Test");
+        check (kit["layers"].size() == 2 && (int) kit["layers"][0]["lo"] == 36 && (int) kit["layers"][1]["hi"] == 37, "several go on a key each, a broken one is left out");
+        SampleTools::importFiles (kit, { kick, vocal }, "Test");
+        check (kit["layers"].size() == 4 && (int) kit["layers"][2]["lo"] == 38, "and the next ones on the keys after them");
+        auto none = start();
+        check (SampleTools::importFiles (none, { broken }, "Test").startsWith ("Couldn't read") && none["layers"].size() == 0, "a broken file alone says so");
+        dir.deleteRecursively();
+    }
 
     // Route every layer to Bus 2: the main output goes quiet apart from effect tails
     auto inst = juce::JSON::parse (p.getInstrumentJson());
@@ -164,6 +199,36 @@ int main()
 
     std::cout << "Clean Init / new instrument" << std::endl;
     {
+        // The preset browser
+        {
+            auto& pm = p.presets;
+            auto file = [] (const char* path) { return PresetManager::folder().getChildFile (path); };
+            auto item = [&] (const char* name) { const auto all = pm.list(); for (const auto& i : *all.getArray()) if (i["name"].toString() == name) return i; return juce::var(); };
+            for (const char* name : { "One", "Two", "Three" }) pm.save (name, "Test Shelf");
+            pm.save ("Four", "Other Shelf");
+            check ((int) item ("Four")["used"] == 0 && (int) item ("One")["used"] == 3, "saved presets are among the last used, the newest first");
+            pm.toggleFavourite (file ("Test Shelf/Two.mtyapreset"));
+            check ((bool) item ("Two")["favourite"] && ! (bool) item ("One")["favourite"], "the star marks one preset");
+            pm.group = "Test Shelf";
+            juce::StringArray seen;
+            for (int i = 0; i < 4; ++i) { pm.step (1); seen.add (pm.name); }
+            bool within = seen.joinIntoString (" ") == "One Three Two One";
+            for (int i = 0; i < 20; ++i) { const auto was = pm.name; pm.random(); within = within && pm.name != was && pm.category == "Test Shelf"; }
+            check (within, "the arrows and Random stay within the group");
+            pm.group = PresetManager::lastUsed;
+            const auto before = pm.name;
+            pm.step (1); pm.step (-1);
+            check (pm.name == before && (int) item (before.toRawUTF8())["used"] == 0, "stepping through the last used presets keeps their order");
+            pm.group = PresetManager::everything;
+            check (! (bool) pm.rename (file ("Test Shelf/Two.mtyapreset"), "One", "Test Shelf")["ok"], "a preset can't take another one's name");
+            pm.load (file ("Test Shelf/Two.mtyapreset"));
+            check ((bool) pm.rename (file ("Test Shelf/Two.mtyapreset"), "Two B", "Other Shelf")["ok"] && pm.name == "Two B" && pm.category == "Other Shelf"
+                       && (bool) item ("Two B")["favourite"] && ! file ("Test Shelf/Two.mtyapreset").existsAsFile(), "renamed and moved, it keeps its star");
+            check (! (bool) pm.remove (juce::File::getSpecialLocation (juce::File::tempDirectory))["ok"], "nothing outside the presets can be deleted");
+            for (const char* path : { "Test Shelf/One.mtyapreset", "Test Shelf/Three.mtyapreset", "Other Shelf/Two B.mtyapreset", "Other Shelf/Four.mtyapreset" })
+                check ((bool) pm.remove (file (path))["ok"], juce::String ("deleted ") + path);
+            check (pm.list().size() == 0 && pm.path.isEmpty(), "and nothing is left");
+        }
         const auto r = p.presets.init ("My Synth");
         const auto fresh = juce::JSON::parse (p.getInstrumentJson());
         auto isOn = [&p] (const char* id) { return p.apvts.getRawParameterValue (id)->load() >= 0.5f; };

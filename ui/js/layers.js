@@ -32,7 +32,7 @@ const ownList = (l) => [['engine', 'sample settings'], ['filter', 'filter'], ['e
 
 export function setupLayers(bridge, ui) {
   let inst = bridge.getInstrument();
-  let sel = Math.min(4, inst.layers.length - 1);
+  let sel = Math.max(0, Math.min(4, inst.layers.length - 1));
   let group = null;   // null = first group
   let rrPos = 0;
   let editing = false; // while a zone is dragged we redraw locally only
@@ -79,9 +79,10 @@ export function setupLayers(bridge, ui) {
       list.appendChild(row);
     });
     const l = cur();
+    $('zone-r').hidden = !l;
     if (ui.layerChanged) ui.layerChanged(l);   // the sample editor shows this layer (file name, waveform, points)
     $('sel-root').textContent = l ? noteName(l.root) : '—';
-    if (!l) { $('zone-z').style.width = '0'; $('zone-r').style.left = '-10%'; return; }   // an empty instrument (e.g. a fresh Init)
+    if (!l) { $('zone-z').style.width = '0'; return; }   // an empty instrument (e.g. a fresh Init)
     // zone bar spans the on-screen keyboard (ui.kbdRange)
     const [k0, k1] = ui.kbdRange();
     const span = k1 - k0 + 1;
@@ -268,7 +269,9 @@ export function setupLayers(bridge, ui) {
   }
   const RR_NAMES = { off: 'Off', cycle: 'Cycle', random: 'Random', norepeat: 'No Repeat' };
   function renderRR() {
-    const l = cur(); if (!l) return;
+    const l = cur();
+    $('rr-audition').disabled = !l || !l.samples.length;
+    if (!l) { $('rr-summary').textContent = ''; $('rr-grid').innerHTML = ''; return; }
     const n = l.samples.length;
     $('rr-summary').textContent = `${l.name} · ${n} ${n > 1 ? 'variations · ' + RR_NAMES[l.rrMode] : 'sample'}`;
     const g = $('rr-grid');
@@ -337,7 +340,7 @@ export function setupLayers(bridge, ui) {
   function renderInspector() {
     const l = cur();
     const box = $('inspector');
-    if (!l) { box.innerHTML = '<p class="meta">No layers yet. Use Add or Import folder.</p>'; return; }
+    if (!l) { box.innerHTML = '<p class="meta" style="white-space:normal;line-height:1.5">No layers yet. Use Import, or drop samples on the window.</p>'; return; }
     box.innerHTML = '';
     const head = document.createElement('div');
     head.className = 'insp-head';

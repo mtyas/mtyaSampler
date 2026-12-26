@@ -146,9 +146,8 @@ export function setupTools(bridge, ui, regions, layers) {
   };
 
   // ---------- instruments and kits ----------
-  async function importInstrument() {
-    ui.toast('Choose an SFZ, DecentSampler, SoundFont 2 or mtyaSampler kit file');
-    const r = await ui.command('importInstrument');
+  async function importInstrument(path) {      // path: a dropped file; without it, the plugin asks for one
+    const r = await (path ? ui.command('importChoice', path, -1) : ui.command('importInstrument'));
     if (!r || !r.choices) return;
     modal('Choose a sound', (body, api) => {
       const list = h('div', { class: 'choice-list' });
@@ -165,7 +164,6 @@ export function setupTools(bridge, ui, regions, layers) {
       body.append(search, list);
     }, { width: 460 });
   }
-  $('import-inst').onclick = importInstrument;
   $('export-kit').onclick = () => ui.command('exportKit');
 
   // ---------- Resample ----------

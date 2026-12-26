@@ -255,6 +255,22 @@ bool MtyaSamplerEditor::handleAsyncCommand (const juce::String& name, const juce
         return true;
     }
 
+    if (name == "importSampleFiles")   // with a layer id, the files become that layer's samples
+    {
+        const auto last = proc.lastSampleFolder.isDirectory() ? proc.lastSampleFolder : SampleCache::defaultSearchFolders()[1];
+        importChooser = std::make_unique<juce::FileChooser> ("Import samples", last, SampleTools::audioWildcard());
+        importChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
+                                    [this, done, layer = args.size() > 0 ? args[0] : juce::var()] (const juce::FileChooser& fc)
+                                    {
+                                        const auto files = fc.getResults();
+                                        if (files.isEmpty())
+                                            return done (result (false, "Import cancelled"));
+                                        proc.lastSampleFolder = files[0].getParentDirectory();
+                                        done (addSamples (files, proc.lastSampleFolder.getFileName(), layer));
+                                    });
+        return true;
+    }
+
     // ---- instruments of other samplers, and kits ----
     if (name == "importInstrument")
     {
@@ -331,6 +347,33 @@ bool MtyaSamplerEditor::handleAsyncCommand (const juce::String& name, const juce
     }
 
     return false;
+}
+
+juce::var MtyaSamplerEditor::addSamples (const juce::Array<juce::File>& files, const juce::String& group, const juce::var& layerId)
+{
+    auto inst = juce::JSON::parse (proc.getInstrumentJson());
+    const int layer = layerId.isVoid() || layerId.isUndefined() ? -1 : findLayer (inst, layerId);
+    juce::String message;
+    if (layer >= 0)
+    {
+        juce::Array<juce::var> samples;
+        for (const auto& f : files)
+            if (SampleTools::read (f).ok())
+                samples.add (f.getFullPathName());
+        if (samples.isEmpty())
+            return result (false, "Couldn't read " + files[0].getFileName());
+        message = juce::String (samples.size()) + (samples.size() == 1 ? " sample" : " samples") + " added to the layer";
+        (*inst["layers"].getArray())[layer].getDynamicObject()->setProperty ("samples", samples);
+    }
+    else
+    {
+        const int before = inst["layers"].size();
+        message = SampleTools::importFiles (inst, files, group);
+        if (inst["layers"].size() == before)
+            return result (false, message);
+    }
+    proc.setInstrumentJson (juce::JSON::toString (inst), true);
+    return result (true, message);
 }
 
 void MtyaSamplerEditor::importInstrument (const juce::File& file, int choice, juce::WebBrowserComponent::NativeFunctionCompletion done)
@@ -428,6 +471,15 @@ juce::var MtyaSamplerEditor::handleCommand (const juce::String& name, const juce
     if (name == "presetList")   return presets.list();
     if (name == "presetLoad")   return presets.load (juce::File (args[0].toString()));
     if (name == "presetSave")   return presets.save (args[0].toString(), args[1].toString());
+    if (name == "presetFavourite") return presets.toggleFavourite (juce::File (args[0].toString()));
+    if (name == "presetRandom") return presets.random();
+    if (name == "presetRename") return presets.rename (juce::File (args[0].toString()), args[1].toString(), args[2].toString());
+    if (name == "presetDelete") return presets.remove (juce::File (args[0].toString()));
+    if (name == "presetGroup")  // with a name, chooses it; always answers with the chosen one
+    {
+        if (! args[0].isVoid()) presets.group = args[0].toString();
+        return presets.group;
+    }
     if (name == "presetPrev")   return presets.step (-1);
     if (name == "presetNext")   return presets.step (1);
     if (name == "presetInit")   return presets.init();
@@ -536,6 +588,28 @@ juce::var MtyaSamplerEditor::handleCommand (const juce::String& name, const juce
         return result (true, "Added “" + file.getFileNameWithoutExtension() + "” as a new layer, playing solo");
     }
 
+    // The page cannot tell where a dropped file is, so it sends what is in it, as base64
+    if (name == "saveDropped")
+    {
+        const auto dir = SampleCache::defaultSearchFolders()[1].getChildFile ("Dropped");
+        const auto given = juce::File::createLegalFileName (args[0].toString());
+        juce::MemoryOutputStream data;
+        if (! juce::Base64::convertFromBase64 (data, args[1].toString()) || data.getDataSize() == 0 || dir.createDirectory().failed())
+            return result (false, "Couldn't save " + given);
+        // The same file again: use the copy that is there
+        auto file = dir.getChildFile (given);
+        juce::MemoryBlock there;
+        if (! (file.getSize() == (juce::int64) data.getDataSize() && file.loadFileAsData (there) && there.matches (data.getData(), data.getDataSize())))
+        {
+            file = file.getNonexistentSibling (false);
+            if (! file.replaceWithData (data.getData(), data.getDataSize()))
+                return result (false, "Couldn't save " + given);
+        }
+        auto r = result (true);
+        r.getDynamicObject()->setProperty ("path", file.getFullPathName());
+        return r;
+    }
+
     // ---- listen back (Create page) ----
     if (name == "previewFile")
     {
@@ -562,26 +636,11 @@ juce::var MtyaSamplerEditor::handleCommand (const juce::String& name, const juce
     }
     if (name == "importDropped")
     {
-        // Files dropped on the UI arrive as base64; they're saved to Documents/mtyaSampler/Samples/Dropped
-        const auto dir = SampleCache::defaultSearchFolders()[1].getChildFile ("Dropped");
-        dir.createDirectory();
+        const auto list = juce::JSON::parse (args[0].toString());
         juce::Array<juce::File> files;
-        if (const auto* list = juce::JSON::parse (args[0].toString()).getArray())
-            for (const auto& item : *list)
-            {
-                juce::MemoryOutputStream data;
-                if (! juce::Base64::convertFromBase64 (data, item["data"].toString()))
-                    continue;
-                const auto file = dir.getNonexistentChildFile (juce::File::createLegalFileName (item["name"].toString()).upToLastOccurrenceOf (".", false, false),
-                                                               "." + item["name"].toString().fromLastOccurrenceOf (".", false, false), false);
-                if (file.replaceWithData (data.getData(), data.getDataSize()))
-                    files.add (file);
-            }
-        if (files.isEmpty())
-            return result (false, "No audio files in the drop");
-        const auto message = SampleTools::importFiles (inst, files, "Dropped");
-        proc.setInstrumentJson (juce::JSON::toString (inst), true);
-        return result (true, message);
+        for (int i = 0; i < list.size(); ++i)
+            files.add (juce::File (list[i].toString()));
+        return addSamples (files, "Dropped", args.size() > 1 ? args[1] : juce::var());
     }
 
     // ---- auto start/end from the sound level: one sample, one layer, or every sample ----
