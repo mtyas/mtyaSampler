@@ -24,53 +24,98 @@ export function setupPresets(bridge, ui) {
   };
 
   // ---------- browser ----------
+  // Groups first (all, favourites, last used), then the categories. The header's arrows stay in the chosen one.
+  const groups = [['*all', 'All'], ['*favourites', 'Favourites'], ['*used', 'Last used']];
+  const inGroup = (g) => (p) => g === '*all' || (g === '*favourites' ? p.favourite : g === '*used' ? p.used >= 0 : (p.category || '') === g);
+
   async function browse() {
-    const list = (await bridge.command('presetList')) || [];
-    let category = current.category || 'All', query = '';
+    let list = (await bridge.command('presetList')) || [];
+    let group = (await bridge.command('presetGroup')) || '*all', query = '', editing = null;
     modal('Presets', (body, api) => {
-      const cats = ['All', ...new Set(list.map((p) => p.category || 'User'))];
-      const side = h('div', { class: 'pb-cats', role: 'listbox', 'aria-label': 'Categories' });
+      const side = h('div', { class: 'pb-cats', role: 'listbox', 'aria-label': 'Groups and categories' });
       const search = h('input', { type: 'search', placeholder: 'Search presets', 'aria-label': 'Search presets', spellcheck: 'false' });
       const items = h('div', { class: 'pb-list', role: 'listbox', 'aria-label': 'Presets' });
-      if (!cats.includes(category)) category = 'All';
 
+      const choose = (g) => { group = g; bridge.command('presetGroup', g); renderCats(); renderItems(); };
+      const refresh = async () => {
+        list = (await bridge.command('presetList')) || [];
+        if (!group.startsWith('*') && !list.some(inGroup(group))) choose('*all');
+        else { renderCats(); renderItems(); }
+      };
       const renderCats = () => {
         side.innerHTML = '';
-        cats.forEach((c) => {
-          const n = c === 'All' ? list.length : list.filter((p) => (p.category || 'User') === c).length;
-          const b = h('button', { 'aria-selected': String(c === category), role: 'option' }, h('span', {}, c), h('span', { class: 'meta' }, String(n)));
-          b.onclick = () => { category = c; renderCats(); renderItems(); };
+        const cats = [...new Set(list.map((p) => p.category || ''))].map((c) => [c, c || 'User']);
+        [...groups, ...cats].forEach(([id, label], i) => {
+          const b = h('button', { 'aria-selected': String(id === group), role: 'option', class: i === groups.length ? 'first-cat' : '' },
+            h('span', {}, label), h('span', { class: 'meta' }, String(list.filter(inGroup(id)).length)));
+          b.onclick = () => choose(id);
           side.append(b);
         });
       };
+      const load = async (p) => {
+        const r = await run('presetLoad', p.path);
+        if (r && r.ok) await refresh();
+      };
+      // The name and category of one preset, edited in its row
+      const editRow = (p) => {
+        const name = h('input', { type: 'text', spellcheck: 'false', 'aria-label': 'Preset name' });
+        const cat = h('input', { type: 'text', spellcheck: 'false', 'aria-label': 'Category', placeholder: 'Category' });
+        name.value = p.name; cat.value = p.category || '';
+        const done = async (save) => {
+          if (save) { const r = await run('presetRename', p.path, name.value.trim(), cat.value.trim()); if (!r || !r.ok) return; }
+          editing = null;
+          await refresh();
+        };
+        [name, cat].forEach((x) => { x.onkeydown = (e) => { if (e.key === 'Enter') done(true); }; });
+        setTimeout(() => name.select(), 0);
+        return h('div', { class: 'pb-item pb-edit' }, name, cat,
+          h('button', { class: 'btn', onclick: () => done(false) }, 'Cancel'), h('button', { class: 'btn primary', onclick: () => done(true) }, 'Rename'));
+      };
       const renderItems = () => {
+        const top = items.scrollTop;
         items.innerHTML = '';
         const q = query.toLowerCase();
-        const shown = list.filter((p) => (category === 'All' || (p.category || 'User') === category) && (!q || p.name.toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q)));
-        if (!list.length) items.append(h('p', { class: 'meta pop-empty' }, 'No presets yet. Shape a sound, then press Save.'));
-        else if (!shown.length) items.append(h('p', { class: 'meta pop-empty' }, 'Nothing matches.'));
+        const shown = list.filter(inGroup(group)).filter((p) => !q || p.name.toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q));
+        if (group === '*used') shown.sort((a, b) => a.used - b.used);
+        const nothing = !list.length ? 'No presets yet. Shape a sound, then press Save.' : q ? 'Nothing matches.' : group === '*favourites' ? 'Click a star to keep a preset here.' : 'Nothing here yet.';
+        if (!shown.length) items.append(h('p', { class: 'meta pop-empty' }, nothing));
         shown.forEach((p) => {
-          const b = h('button', { class: 'pb-item', role: 'option', 'aria-selected': String(p.path === current.path) },
+          if (editing === p.path) { items.append(editRow(p)); return; }
+          const star = h('button', { class: 'pb-star', 'aria-pressed': String(!!p.favourite), 'aria-label': `Favourite: ${p.name}`, title: 'Favourite' }, p.favourite ? '★' : '☆');
+          star.onclick = async () => { await run('presetFavourite', p.path); await refresh(); };
+          const b = h('button', { class: 'pb-name', role: 'option', 'aria-selected': String(p.path === current.path) },
             h('b', {}, p.name), h('span', { class: 'meta' }, p.category || 'User'));
-          b.onclick = async () => {
-            const r = await run('presetLoad', p.path);
-            if (r && r.ok) { items.querySelectorAll('.pb-item').forEach((x) => x.setAttribute('aria-selected', 'false')); b.setAttribute('aria-selected', 'true'); }
-          };
-          b.ondblclick = () => api.close();
-          items.append(b);
+          b.onclick = () => { if (p.path !== current.path) load(p); };
+          const tools = h('span', { class: 'pb-tools' },
+            h('button', { class: 'btn', 'aria-label': `Rename ${p.name}`, onclick: () => { editing = p.path; renderItems(); } }, 'Rename'),
+            h('button', { class: 'btn', 'aria-label': `Delete ${p.name}`, onclick: async () => { await run('presetDelete', p.path); await refresh(); } }, 'Delete'));
+          items.append(h('div', { class: 'pb-item', 'data-on': String(p.path === current.path), ondblclick: (e) => { if (e.target.closest('.pb-name')) api.close(); } }, star, b, tools));
         });
+        items.scrollTop = top;
+      };
+      // The arrow keys walk through the list, and load as they go
+      items.onkeydown = (e) => {
+        const d = { ArrowDown: 1, ArrowUp: -1 }[e.key], names = [...items.querySelectorAll('.pb-name')], i = names.indexOf(e.target);
+        if (!d || i < 0) return;
+        e.preventDefault();
+        const next = names[i + d];
+        if (!next) return;
+        const label = next.textContent;
+        next.click();
+        setTimeout(() => ([...items.querySelectorAll('.pb-name')].find((x) => x.textContent === label) || next).focus(), 60);
       };
       search.oninput = () => { query = search.value; renderItems(); };
       renderCats();
       renderItems();
       body.append(
-        h('div', { class: 'pb' }, side, h('div', { class: 'pb-main' }, search, items)),
+        h('div', { class: 'pb' }, side, h('div', { class: 'pb-main' }, h('div', { class: 'pb-top' }, search,
+          h('button', { class: 'btn', title: 'Loads any preset of this group', onclick: async () => { const r = await run('presetRandom'); if (r && r.ok) await refresh(); } }, 'Random')), items)),
         h('div', { class: 'pop-foot' },
           h('button', { class: 'btn', onclick: async () => { await run('presetInit'); api.close(); } }, 'Init sound'),
           bridge.inPlugin ? h('button', { class: 'btn', onclick: () => bridge.command('presetReveal') }, 'Show folder') : null,
           h('span', { class: 'meta' }, 'Click to load · double-click to load and close'),
           h('button', { class: 'btn primary', onclick: () => api.close() }, 'Done')));
-    }, { width: 760 });
+    }, { width: 780 });
   }
 
   // ---------- save ----------

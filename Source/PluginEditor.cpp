@@ -428,6 +428,15 @@ juce::var MtyaSamplerEditor::handleCommand (const juce::String& name, const juce
     if (name == "presetList")   return presets.list();
     if (name == "presetLoad")   return presets.load (juce::File (args[0].toString()));
     if (name == "presetSave")   return presets.save (args[0].toString(), args[1].toString());
+    if (name == "presetFavourite") return presets.toggleFavourite (juce::File (args[0].toString()));
+    if (name == "presetRandom") return presets.random();
+    if (name == "presetRename") return presets.rename (juce::File (args[0].toString()), args[1].toString(), args[2].toString());
+    if (name == "presetDelete") return presets.remove (juce::File (args[0].toString()));
+    if (name == "presetGroup")  // with a name, chooses it; always answers with the chosen one
+    {
+        if (! args[0].isVoid()) presets.group = args[0].toString();
+        return presets.group;
+    }
     if (name == "presetPrev")   return presets.step (-1);
     if (name == "presetNext")   return presets.step (1);
     if (name == "presetInit")   return presets.init();

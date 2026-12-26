@@ -255,9 +255,11 @@ Here's what each one controls at first:
 
 The preset name is in the middle of the header:
 
-- **< / >** step through your presets.
+- **< / >** step through your presets, within the group chosen in the browser.
 - **Save** stores the current sound with a name and category. Saving with the same name replaces it.
-- **Browse** lists your presets by category, with a search box. Click a preset to load it; double-click to load it and close the browser.
+- **Browse** lists your presets, with a search box. On the left are all presets, your **Favourites** (click a preset's star), the ones you **last used**, and each category.
+  Click a preset to load it, or walk through the list with the arrow keys; double-click to load it and close the browser. **Random** loads any preset of the chosen group.
+  Point at a preset to **rename** it, give it another category, or **delete** it (it goes to the bin).
 - **Init sound** gives a clean, empty starting point: no effects, filter open, nothing modulated, a simple envelope, One-shot playback and no layers. New instruments from the Create page start from the same Init.
 
 ![Preset browser](screenshots/presets.png)

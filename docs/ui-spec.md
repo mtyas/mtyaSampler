@@ -73,7 +73,10 @@ Native functions (JS calls C++):
 
 | Name | Arguments | Does |
 |---|---|---|
-| `presetList` | — | `[{ name, category, path }]` |
+| `presetList` | — | `[{ name, category, path, favourite, used }]` (`used`: 0 = used last, −1 = not lately) |
+| `presetGroup` | none, or a category, `*all`, `*favourites`, `*used` | the group the browser shows and `presetPrev` / `presetNext` / `presetRandom` stay within; answers with the chosen one |
+| `presetFavourite` / `presetDelete` | path | turns the star on or off / moves the file to the bin |
+| `presetRename` | path, name, category | renames or moves it; the star goes along |
 | `presetLoad` / `presetSave` | path / name, category | loads or saves `Documents/mtyaSampler/Presets/<Category>/<Name>.mtyapreset` |
 | `presetPrev` / `presetNext` / `presetInit` / `presetCurrent` / `presetReveal` | — | step through the list, the clean Init, report the current one, show the folder |
 | `presetShow` | name, category, path | show this preset's name again (undo went back to its sound) |

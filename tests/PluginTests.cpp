@@ -164,6 +164,36 @@ int main()
 
     std::cout << "Clean Init / new instrument" << std::endl;
     {
+        // The preset browser
+        {
+            auto& pm = p.presets;
+            auto file = [] (const char* path) { return PresetManager::folder().getChildFile (path); };
+            auto item = [&] (const char* name) { const auto all = pm.list(); for (const auto& i : *all.getArray()) if (i["name"].toString() == name) return i; return juce::var(); };
+            for (const char* name : { "One", "Two", "Three" }) pm.save (name, "Test Shelf");
+            pm.save ("Four", "Other Shelf");
+            check ((int) item ("Four")["used"] == 0 && (int) item ("One")["used"] == 3, "saved presets are among the last used, the newest first");
+            pm.toggleFavourite (file ("Test Shelf/Two.mtyapreset"));
+            check ((bool) item ("Two")["favourite"] && ! (bool) item ("One")["favourite"], "the star marks one preset");
+            pm.group = "Test Shelf";
+            juce::StringArray seen;
+            for (int i = 0; i < 4; ++i) { pm.step (1); seen.add (pm.name); }
+            bool within = seen.joinIntoString (" ") == "One Three Two One";
+            for (int i = 0; i < 20; ++i) { const auto was = pm.name; pm.random(); within = within && pm.name != was && pm.category == "Test Shelf"; }
+            check (within, "the arrows and Random stay within the group");
+            pm.group = PresetManager::lastUsed;
+            const auto before = pm.name;
+            pm.step (1); pm.step (-1);
+            check (pm.name == before && (int) item (before.toRawUTF8())["used"] == 0, "stepping through the last used presets keeps their order");
+            pm.group = PresetManager::everything;
+            check (! (bool) pm.rename (file ("Test Shelf/Two.mtyapreset"), "One", "Test Shelf")["ok"], "a preset can't take another one's name");
+            pm.load (file ("Test Shelf/Two.mtyapreset"));
+            check ((bool) pm.rename (file ("Test Shelf/Two.mtyapreset"), "Two B", "Other Shelf")["ok"] && pm.name == "Two B" && pm.category == "Other Shelf"
+                       && (bool) item ("Two B")["favourite"] && ! file ("Test Shelf/Two.mtyapreset").existsAsFile(), "renamed and moved, it keeps its star");
+            check (! (bool) pm.remove (juce::File::getSpecialLocation (juce::File::tempDirectory))["ok"], "nothing outside the presets can be deleted");
+            for (const char* path : { "Test Shelf/One.mtyapreset", "Test Shelf/Three.mtyapreset", "Other Shelf/Two B.mtyapreset", "Other Shelf/Four.mtyapreset" })
+                check ((bool) pm.remove (file (path))["ok"], juce::String ("deleted ") + path);
+            check (pm.list().size() == 0 && pm.path.isEmpty(), "and nothing is left");
+        }
         const auto r = p.presets.init ("My Synth");
         const auto fresh = juce::JSON::parse (p.getInstrumentJson());
         auto isOn = [&p] (const char* id) { return p.apvts.getRawParameterValue (id)->load() >= 0.5f; };

@@ -221,11 +221,23 @@ export async function createBridge() {
   // ---------- preview-mode presets (localStorage), same results as Source/PresetManager ----------
   const mockPresets = {
     current: { name: 'Init', category: '', path: '' },
+    group: '*all',
+    keys(name) { try { return JSON.parse(localStorage.getItem('mtya.' + name) || '[]'); } catch { return []; } },
+    storeKeys(name, list) { try { localStorage.setItem('mtya.' + name, JSON.stringify(list)); } catch { /* storage blocked */ } },
+    used(path) { if (this.group !== '*used') this.storeKeys('used', [path, ...this.keys('used').filter((x) => x !== path)].slice(0, 24)); },
+    moved(from, to) { for (const n of ['favourites', 'used']) this.storeKeys(n, this.keys(n).map((x) => (x === from ? to : x)).filter(Boolean)); },
+    shown() {
+      const all = this.list(), g = this.group;
+      const some = all.filter((p) => g === '*all' || (g === '*favourites' ? p.favourite : g === '*used' ? p.used >= 0 : p.category === g));
+      if (g === '*used') some.sort((a, b) => a.used - b.used);
+      return some.length ? some : all;
+    },
     all() { try { return JSON.parse(localStorage.getItem('mtya.presets') || '[]'); } catch { return []; } },
     store(list) { try { localStorage.setItem('mtya.presets', JSON.stringify(list)); } catch { /* storage blocked */ } },
     setCurrent(p) { this.current = { name: p.name, category: p.category, path: p.path }; presetEv.emit(this.current); },
     list() {
-      return this.all().map(({ name, category, path }) => ({ name, category, path }))
+      const favourites = this.keys('favourites'), used = this.keys('used');
+      return this.all().map(({ name, category, path }) => ({ name, category, path, favourite: favourites.includes(path), used: used.indexOf(path) }))
         .sort((a, b) => (a.category || '').localeCompare(b.category || '') || a.name.localeCompare(b.name));
     },
     async load(path) {
@@ -234,6 +246,7 @@ export async function createBridge() {
       for (const [id, v] of params) v.setValue(id in p.params ? p.params[id] : v.spec.default);
       instrument = JSON.parse(JSON.stringify(p.instrument));
       layersEv.emit(instrument);
+      this.used(path);
       this.setCurrent(p);
       return { ok: true, message: `Loaded “${p.name}”` };
     },
@@ -245,11 +258,41 @@ export async function createBridge() {
       const list = this.all().filter((x) => x.path !== path);
       list.push({ name, category, path, params: values, instrument: JSON.parse(JSON.stringify(instrument)) });
       this.store(list);
+      this.used(path);
       this.setCurrent({ name, category, path });
       return { ok: true, message: `Saved “${name}”` };
     },
+    favourite(path) {
+      const list = this.keys('favourites');
+      this.storeKeys('favourites', list.includes(path) ? list.filter((x) => x !== path) : [...list, path]);
+      return { ok: true };
+    },
+    rename(from, name, category) {
+      const list = this.all(), p = list.find((x) => x.path === from), path = (category ? category + '/' : '') + name;
+      if (!p) return { ok: false, message: 'Preset not found' };
+      if (!name) return { ok: false, message: 'Give the preset a name' };
+      if (path !== from && list.some((x) => x.path === path)) return { ok: false, message: `There is already a preset called “${name}” there` };
+      Object.assign(p, { name, category, path });
+      this.store(list);
+      this.moved(from, path);
+      if (this.current.path === from) this.setCurrent(p);
+      return { ok: true, message: `Renamed to “${name}”` };
+    },
+    remove(path) {
+      const p = this.all().find((x) => x.path === path);
+      if (!p) return { ok: false, message: 'Preset not found' };
+      this.store(this.all().filter((x) => x.path !== path));
+      this.moved(path, '');
+      if (this.current.path === path) this.setCurrent({ ...this.current, path: '' });
+      return { ok: true, message: `“${p.name}” is in the bin` };
+    },
+    async random() {
+      const list = this.shown(), others = list.filter((p) => p.path !== this.current.path), from = others.length ? others : list;
+      if (!list.length) return { ok: false, message: 'No presets yet: press Save to make one' };
+      return this.load(from[Math.floor(Math.random() * from.length)].path);
+    },
     async step(d) {
-      const list = this.list();
+      const list = this.shown();
       if (!list.length) return { ok: false, message: 'No presets yet: press Save to make one' };
       const i = list.findIndex((x) => x.path === this.current.path);
       const next = i < 0 ? (d > 0 ? 0 : list.length - 1) : (i + d + list.length) % list.length;
@@ -302,6 +345,11 @@ export async function createBridge() {
       case 'presetCurrent': return mockPresets.current;
       case 'presetLoad': return mockPresets.load(args[0]);
       case 'presetSave': return mockPresets.save(String(args[0] || '').trim(), String(args[1] || '').trim());
+      case 'presetFavourite': return mockPresets.favourite(args[0]);
+      case 'presetRandom': return mockPresets.random();
+      case 'presetRename': return mockPresets.rename(args[0], String(args[1] || '').trim(), String(args[2] || '').trim());
+      case 'presetDelete': return mockPresets.remove(args[0]);
+      case 'presetGroup': if (args[0] !== undefined) mockPresets.group = args[0]; return mockPresets.group;
       case 'presetPrev': return mockPresets.step(-1);
       case 'presetNext': return mockPresets.step(1);
       case 'presetInit': return mockPresets.init();
@@ -381,7 +429,7 @@ export async function createBridge() {
     // Things the C++ side does: presets, file dialogs, sample analysis, instrument edits.
     // Returns { ok, message? } (or data). In the preview, presets are mocked; the rest says 'preview'.
     async command(name, ...args) {
-      if (['presetLoad', 'presetPrev', 'presetNext', 'presetInit', 'presetNew'].includes(name)) editEv.emit('*');
+      if (['presetLoad', 'presetPrev', 'presetNext', 'presetRandom', 'presetInit', 'presetNew'].includes(name)) editEv.emit('*');
       if (!inPlugin) return mockCommand(name, ...args);
       return native('command')(name, ...args);
     },
